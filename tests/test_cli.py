@@ -82,6 +82,7 @@ def no_models(monkeypatch):
     monkeypatch.setattr(models, "find_beats", lambda audio, sr: ([], []))
     monkeypatch.setattr(models, "separate", lambda path: (*stems() * [[[0]], [[1]]], 44100))
     monkeypatch.setattr(models, "track_pitch", lambda audio, sr: pytest.fail("nobody sings"))
+    monkeypatch.setattr(models, "split_notes", lambda *args: pytest.fail("nobody sings"))
 
 
 def page_data(mp3):
@@ -281,17 +282,25 @@ def test_analyse_gives_models_mono_audio_and_takes_tempo_from_beats(tmp_path, no
     assert cli.analyse(stereo)[0].tempo == pytest.approx(120)
 
 
+def unsure(frames):     # a pitch track that hears no pitch, so notes keep the model's own
+    return PitchResult(np.arange(frames) * .016, np.full(frames, 100), np.zeros(frames), np.zeros(frames))
+
+
 def test_analyse_transcribes_the_voice(tmp_path, no_models, monkeypatch):
     voice, band = stems()
     monkeypatch.setattr(models, "separate", lambda path: (voice, band, 44100))
 
     def track(audio, sr):
         assert audio == pytest.approx(voice.mean(axis=0)) and sr == 44100
-        frames = np.ones(60)
-        midi = np.repeat([69, 70, 69], [26, 8, 26])     # a quick ornament on A4
-        return PitchResult(np.arange(60) * .016, 440 * 2 ** ((midi - 69) / 12), frames, -20 * frames)
+        return unsure(60)
+
+    def split(audio, sr, phrases):
+        assert audio == pytest.approx(voice.mean(axis=0)) and sr == 44100
+        assert phrases == [(0, len(audio))]
+        return [(0.0, .4, 69.0), (.4, .5, 70.0), (.5, .9, 69.0)], [(0.0, .9, 69.0)]
 
     monkeypatch.setattr(models, "track_pitch", track)
+    monkeypatch.setattr(models, "split_notes", split)
     song, vocals, instrumental, sr = cli.analyse(wav(tmp_path / "tone.wav"))
     assert [n.midi for n in song.notes] == [69, 70, 69]
     assert [n.midi for n in song.simple] == [69]
@@ -307,12 +316,24 @@ def test_analyse_skips_the_melody_of_faint_leakage(tmp_path, no_models, monkeypa
 
 def test_voice_too_weak_for_the_simple_melody_is_no_singing(tmp_path, no_models, monkeypatch, capsys):
     monkeypatch.setattr(models, "separate", lambda path: (*stems(), 44100))
-    five = np.ones(5)
-    monkeypatch.setattr(models, "track_pitch",
-                        lambda audio, sr: PitchResult(np.arange(5) * .016, 220 * five, .7 * five, -20 * five))
+    monkeypatch.setattr(models, "track_pitch", lambda audio, sr: unsure(60))
+    monkeypatch.setattr(models, "split_notes", lambda *args: ([(0.0, .1, 57.0)], []))
     assert main([str(wav(tmp_path / "tone.wav"))]) == 0
     assert "No singing found" in capsys.readouterr().out
     assert not list((tmp_path / "tone").glob("*.mid"))
+
+
+def test_failed_model_download_is_one_clear_line(tmp_path, no_models, monkeypatch, capsys):
+    monkeypatch.setattr(models, "separate", lambda path: (*stems(), 44100))
+    monkeypatch.setattr(models, "track_pitch", lambda audio, sr: unsure(60))
+
+    def offline(*args):
+        raise models.DownloadError("can't download the note model")
+
+    monkeypatch.setattr(models, "split_notes", offline)
+    assert main([str(wav(tmp_path / "tone.wav"))]) == 1
+    assert capsys.readouterr().err == "chordout: can't download the note model\n"
+    assert not (tmp_path / "tone").exists()
 
 
 @pytest.mark.parametrize("error", [None, RuntimeError])

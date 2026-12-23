@@ -1,9 +1,9 @@
-"""The four pretrained models. Each is imported inside its function because they load slowly."""
+"""The five pretrained models. Each is imported inside its function because they load slowly."""
 
 import io
 import logging
-import math
 import os
+import shutil
 import sys
 import warnings
 from contextlib import redirect_stderr
@@ -13,7 +13,20 @@ import numpy as np
 
 from chordout.song import Chord
 
-# swift-f0's onnxruntime reports usage to Microsoft unless this is set before it is imported.
+GAME = "GAME-1.0.3-medium-onnx"
+GAME_URL = f"https://github.com/openvpi/GAME/releases/download/v1.0.3/{GAME}.zip"
+GAME_SHA256 = "5b7a21e64c6310efac399f5d12838fffa70565be162436b5a4a65f290721e7d8"
+GAME_PARTS = "encoder", "dur2bd", "segmenter", "bd2dur", "estimator"
+# How likely a note edge, and that a note is sung, must be. The detailed melody takes more than the simple one.
+BOUNDARY_THRESHOLDS = 0.05, 0.2
+SAMPLING_STEPS = 8
+
+
+class DownloadError(Exception):
+    """A model can't be downloaded; the message is for the user."""
+
+
+# onnxruntime reports usage to Microsoft unless this is set before it is imported.
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
 
@@ -71,10 +84,93 @@ def track_pitch(audio: np.ndarray, sr: int):
     return SwiftF0().detect(audio, sr)
 
 
-def split_notes(pitch, hold_ms: float) -> list[tuple[float, float, float]]:
-    """Start, end and unrounded MIDI pitch of each note in a `track_pitch` result."""
-    from swift_f0 import segment_notes
+def _game_folder() -> Path:
+    """GAME's model files, downloaded into the user's cache the first time."""
+    import hashlib
+    import http.client
+    import tempfile
+    import urllib.request
+    import zipfile
 
-    # Rounded to the ms, or float error makes touching notes overlap.
-    return [(round(note.start, 3), round(note.end, 3), 69 + 12 * math.log2(note.pitch_hz / 440))
-            for note in segment_notes(pitch, pitch_hold_ms=hold_ms)]
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "chordout"
+    folder = cache / GAME
+    if folder.is_dir():
+        return folder
+    print("Downloading the note model from github.com (180 MB, only once)...", flush=True)
+    try:
+        cache.mkdir(parents=True, exist_ok=True)
+        # In the cache, so that the finished folder appears in one move.
+        with tempfile.TemporaryDirectory(dir=cache, prefix=".download-") as temporary:
+            archive, unpacked = Path(temporary) / "game.zip", Path(temporary) / GAME
+            with urllib.request.urlopen(GAME_URL, timeout=30) as response, archive.open("wb") as file:
+                shutil.copyfileobj(response, file)
+            with archive.open("rb") as file:
+                if hashlib.file_digest(file, "sha256").hexdigest() != GAME_SHA256:
+                    raise DownloadError("the downloaded note model is damaged; run chordout again")
+            unpacked.mkdir()
+            with zipfile.ZipFile(archive) as files:
+                # Only the files we need, under names we chose.
+                for name in GAME_PARTS:
+                    with files.open(f"{GAME}/{name}.onnx") as source, (unpacked / f"{name}.onnx").open("wb") as file:
+                        shutil.copyfileobj(source, file)
+            try:
+                unpacked.rename(folder)
+            except OSError:
+                if not folder.is_dir():  # another run may have finished it first
+                    raise
+    except (OSError, http.client.HTTPException) as error:
+        raise DownloadError(
+            f"can't download the note model ({error}); it is needed once, so connect to the internet and run chordout again"
+        ) from error
+    return folder
+
+
+def split_notes(voice: np.ndarray, sr: int, phrases: list[tuple[int, int]]) -> list[list[tuple[float, float, float]]]:
+    """Start, end and unrounded MIDI pitch of each sung note, for each of `BOUNDARY_THRESHOLDS`.
+
+    `voice` is mono at 44.1 kHz, and `phrases` the first and last sample of each stretch to read.
+    """
+    folder = _game_folder()
+    import onnxruntime
+
+    # The model drops boundaries at random while it samples; the seed gives a song the same notes every time.
+    onnxruntime.set_seed(0)
+    options = onnxruntime.SessionOptions()
+    options.intra_op_num_threads = 4  # on an M4, more threads are slower
+    parts = {name: onnxruntime.InferenceSession(folder / f"{name}.onnx", options,
+                                                providers=["CPUExecutionProvider"])
+             for name in GAME_PARTS}
+
+    def run(name: str, values: dict) -> dict:
+        part = parts[name]
+        found = part.run(None, {i.name: values[i.name] for i in part.get_inputs()})
+        return dict(zip((o.name for o in part.get_outputs()), found))
+
+    versions = [[] for _ in BOUNDARY_THRESHOLDS]
+    for first, last in phrases:
+        seconds = np.array([(last - first) / sr], np.float32)
+        phrase = {
+            "waveform": voice[None, first:last].astype(np.float32),
+            "duration": seconds,
+            "durations": seconds[None],
+            "language": np.array([0]),  # any language
+            "radius": np.array(2),
+        }
+        phrase |= run("encoder", phrase)
+        phrase |= run("dur2bd", phrase)
+        phrase["known_boundaries"] = phrase["boundaries"]
+        for notes, threshold in zip(versions, BOUNDARY_THRESHOLDS):
+            values = phrase | {"threshold": np.array(threshold, np.float32)}
+            for step in range(SAMPLING_STEPS):
+                values["t"] = np.array([step / SAMPLING_STEPS], np.float32)
+                values["prev_boundaries"] = values["boundaries"]
+                values |= run("segmenter", values)
+            values |= run("bd2dur", values)
+            values |= run("estimator", values)
+            edges = first / sr + np.cumsum([0, *values["durations"][0]], dtype=float)
+            notes += [
+                (float(start), float(end), float(midi))
+                for start, end, midi, sung in zip(edges, edges[1:], values["scores"][0], values["presence"][0])
+                if sung
+            ]
+    return versions

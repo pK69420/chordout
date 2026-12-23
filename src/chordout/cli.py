@@ -20,7 +20,7 @@ import soundfile
 
 from chordout import models
 from chordout.lily import EIGHTH, engrave, to_lilypond
-from chordout.melody import has_singing, transcribe, write_midi
+from chordout.melody import has_singing, phrases, transcribe, write_midi
 from chordout.names import chord_pitches, estimate_key
 from chordout.player import player_html
 from chordout.sheet import even_bars, even_beats, has_bars, render_sheet
@@ -100,7 +100,9 @@ def analyse(path: Path) -> tuple[Song, np.ndarray, np.ndarray, int]:
     notes, simple = [], []
     if has_singing(vocals, instrumental):
         _say("Writing down the melody...")
-        notes, simple = transcribe(models.track_pitch(vocals.mean(axis=0), stem_sr))
+        voice = vocals.mean(axis=0)
+        notes, simple = transcribe(voice, stem_sr, models.track_pitch(voice, stem_sr),
+                                   *models.split_notes(voice, stem_sr, phrases(voice, stem_sr)))
     song = Song(path.stem, key, flats, tempo, beats, downbeats, chords, notes, simple)
     return song, vocals, instrumental, stem_sr
 
@@ -193,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
             _say("No bars found, so there is no sheet music.")
         _say("Writing files...")
         save(song, vocals, instrumental, sr, folder)
-    except InputError as error:
+    except (InputError, models.DownloadError) as error:
         print(f"chordout: {error}", file=sys.stderr)
         return 1
     _say(f"Done: {folder}")

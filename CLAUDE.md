@@ -11,13 +11,14 @@ a MIDI melody, and the isolated voice and instrumental as audio.
 **Status:** the first version is built: chord sheet, separated audio, melody, sheet music and player.
 
 The melody has two versions: detailed (keeps quick slides and ornaments) and simple (easier to follow, the default).
-`transcribe` in `melody.py` makes both from one pitch track; they differ in how long a pitch must hold.
+`split_notes` in `models.py` finds the notes of both; they differ in how sure the model must be of a note edge.
+`transcribe` in `melody.py` cuts them at new attacks and gives them their pitch.
 
 ## Tech stack
 
 Python 3.12 and `uv`, on Apple Silicon. `lv-chordia` (chords), `beat-this` (beats and
-bars), `demucs` (voice separation), `swift-f0` (sung pitch and note splitting), `librosa`
-(reading audio), `pretty_midi`, `pytest`.
+bars), `demucs` (voice separation), GAME (sung notes, an ONNX model downloaded
+from GitHub and run with `onnxruntime`), `swift-f0` (sung pitch), `librosa` (reading audio, attacks), `pretty_midi`, `pytest`.
 LilyPond 2.26 from Homebrew (the PyPI package is old and Intel-only). The player is one
 HTML file with plain JS and Web Audio.
 
@@ -30,7 +31,7 @@ HTML file with plain JS and Web Audio.
 
 ## Conventions
 
-- Only `src/chordout/models.py` imports the four model packages, inside functions.
+- Only `src/chordout/models.py` imports the model packages or touches GAME, inside functions.
 - Naming, layout, note-splitting and LilyPond script writing are pure functions. Write their tests first.
 - All times are in seconds.
 - Work on the `chord-sheet` branch, not `main`.

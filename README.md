@@ -5,6 +5,7 @@ It also writes down the sung melody, prints both as sheet music, separates the v
 a page to play along with: the chords and sung notes scroll past in time with the recording or a simple piano sound.
 
 It runs on Apple Silicon Macs. Your audio stays on the Mac. The first run downloads two models.
+The first song with singing also downloads the note model GAME (180 MB) from github.com into `~/.cache/chordout`.
 After that it works offline. When online, it checks huggingface.co for a newer voice model.
 
 ## Install
@@ -17,6 +18,9 @@ You need [uv](https://docs.astral.sh/uv/) and [Homebrew](https://brew.sh/).
 ## Use
 
     uv run chordout "My Song.mp3"
+
+A song of about 3 minutes takes 2 to 3 minutes on an M4 Mac, about half of it for the melody, and up to 6 GB of memory.
+A song without singing takes about a minute.
 
 This creates a folder `My Song/` beside the MP3 and opens its `player.html` in your browser:
 
@@ -33,10 +37,10 @@ This creates a folder `My Song/` beside the MP3 and opens its `player.html` in y
 | `vocals.wav` | the voice alone |
 | `instrumental.wav` | everything except the voice |
 
-The **detailed** melody has quick slides and ornaments as notes of their own. The **simple** one is
-easier to follow: a pitch must hold about twice as long to become a note, so most slides and
-ornaments become part of the note beside them. Repeated notes and most fast runs stay as sung. Both leave
-out short, far leaps where the pitch was unsure. On the page only, `sheet.pdf` also rounds notes to
+Both melodies follow the sung syllables, so a pitch repeated on a new syllable is a new note. The **detailed**
+one also has quick slides and ornaments as notes of their own. The **simple** one is easier to follow: it
+starts a new note only where the model is surer of one. Both leave out short, far leaps where the pitch was
+unsure. On the page only, `sheet.pdf` also rounds notes to
 eighth notes, while `sheet-detailed.pdf` keeps sixteenths. `melody.mid`, the Voice line and
 `simple_notes` keep the real timing.
 
@@ -80,7 +84,7 @@ If the folder already exists, chordout stops and leaves it alone.
 - The melody is an estimate too. Slides and ornaments can add short extra notes to the detailed
   version. The simple version can lose a quick note that was really meant.
 - A wrong high or low note can still slip in, and a real one that is short and unclear can be left out.
-- Repeated notes on one pitch with no gap between them become one long note.
+- Some syllables are missed, and some notes are cut in two where nothing new is sung.
 - The melody is one line. Harmonies and backing vocals can confuse it.
 - Notes follow the singer's own tuning, so a singer far off pitch can come out a semitone too high or low.
   Rap and speech have no tuning to follow, so their notes are only roughly right.
@@ -94,3 +98,8 @@ If the folder already exists, chordout stops and leaves it alone.
 - Sharps or flats are chosen once for the whole song, so some notes have an unusual spelling, such as A# for Bb.
 - Notes before the first beat or after the last are not in the sheet music.
 - The file name needs an extension, such as `.mp3`.
+
+## Credits
+
+The sung notes come from [GAME](https://github.com/openvpi/GAME) 1.0.3 medium by Team OpenVPI (MIT licence)
+and their pitches from [SwiftF0](https://github.com/lars76/swift-f0) (MIT licence).

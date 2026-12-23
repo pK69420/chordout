@@ -9,132 +9,202 @@ import pretty_midi
 import pytest
 from swift_f0 import PitchResult
 
-from chordout.melody import has_singing, transcribe, write_midi
+from chordout.melody import has_singing, phrases, transcribe, write_midi
 from chordout.song import Note
 
 FRAME = 0.016   # swift-f0's frame spacing
 
 
-def track(midi, sure=1.0, db=-20.0):   # a pitch curve, NaN where unvoiced
+SR = 22050
+
+
+def track(midi, sure=1.0):   # a pitch curve, NaN where unvoiced
     midi = np.asarray(midi, dtype=float)
     unvoiced = np.isnan(midi)
     return PitchResult(np.arange(len(midi)) * FRAME, np.where(unvoiced, 100, 440 * 2 ** ((midi - 69) / 12)),
-                       np.where(unvoiced, 0, sure), np.where(unvoiced, -80, db))
+                       np.where(unvoiced, 0, sure), np.full(len(midi), -20.0))
 
 
-def sung(*parts):   # (midi pitch or None, seconds, confidence, dB), the last two optional
-    rows = [(np.nan if midi is None else midi, *(rest or (1.0, -20.0)))
-            for midi, seconds, *rest in parts for _ in range(round(seconds / FRAME))]
-    return track(*np.array(rows).T)
+def tone(seconds, midi=57):   # voice-like: a pitch with overtones
+    time = np.arange(round(seconds * SR)) / SR
+    return sum(np.sin(2 * np.pi * 440 * 2 ** ((midi - 69) / 12) * k * time) / k for k in range(1, 20)) * .1
 
 
-def pitches(pitch):   # of the detailed and the simple melody
-    return tuple([n.midi for n in notes] for notes in transcribe(pitch))
+def quiet(seconds):
+    return np.zeros(round(seconds * SR))
+
+
+def melodies(detailed, simple=None, pitch=None, voice=None):
+    """Transcribes notes as the model gives them; without `pitch` the tracker hears nothing."""
+    pitch = track(np.full(1000, np.nan)) if pitch is None else pitch
+    return transcribe(quiet(16) if voice is None else voice, SR, pitch, detailed,
+                      detailed if simple is None else simple)
+
+
+def in_a_row(*parts, start=0.0):   # (midi, seconds) one after the other
+    notes = []
+    for midi, seconds in parts:
+        notes.append((start, start + seconds, float(midi)))
+        start += seconds
+    return notes
+
+
+def pitches(*args, **kwargs):   # of the detailed and the simple melody
+    return tuple([n.midi for n in notes] for notes in melodies(*args, **kwargs))
 
 
 def both(*midis):
     return [*midis], [*midis]
 
 
-def test_pitch_change_splits():
-    for notes in transcribe(sung((60, .48), (64, .48))):
-        assert [n.midi for n in notes] == [60, 64]
-        assert notes[1].start == pytest.approx(.48, abs=.001)
+def test_repeated_note_on_a_new_syllable_stays_two_notes():
+    for notes in melodies(in_a_row((60, .48), (60, .48))):
+        assert notes == [Note(0, .48, 60), Note(.48, .96, 60)]
 
 
-def test_silence_splits_same_pitch():
-    assert pitches(sung((60, .5), (None, .2), (60, .5))) == both(60, 60)
+def test_versions_are_kept_apart():
+    ornament = in_a_row((60, .48), (61, .128), (60, .48))
+    assert pitches(ornament, [(0.0, 1.088, 60.0)]) == ([60, 61, 60], [60])
 
 
-TWO_SECONDS = np.arange(125) * FRAME
+def syllables(seconds):   # one held pitch, sung again after a very short dip
+    return np.concatenate([tone(seconds - .03), quiet(.03), tone(seconds)])
 
 
-@pytest.mark.parametrize("centre, depth", [(69, .4), (69.5, .2), (69.5, .4), (69.4, .4)])
-def test_vibrato_is_one_note(centre, depth):
-    for notes in transcribe(track(centre + depth * np.sin(2 * np.pi * 5.5 * TWO_SECONDS))):
-        assert len(notes) == 1
-        assert notes[0].midi in (69, 70)
-        assert notes[0].end - notes[0].start > 1.8
+def test_new_attack_splits_a_note():
+    for notes in melodies([(0.0, 2.0, 57.0)], voice=syllables(1)):
+        assert [n.midi for n in notes] == [57, 57]
+        assert notes[0].end == notes[1].start == pytest.approx(1, abs=.03)
 
 
-def test_off_centre_jitter_is_one_note():
-    jitter = .1 * np.random.default_rng(0).standard_normal(len(TWO_SECONDS))
-    assert [len(notes) for notes in transcribe(track(69.5 + jitter))] == [1, 1]
+@pytest.mark.parametrize("note", [(.95, 1.9, 57.0), (.1, 1.05, 57.0)])
+def test_attack_at_the_edge_of_a_note_does_not_split_it(note):
+    assert pitches([note], voice=syllables(1)) == both(57)
+
+
+@pytest.mark.parametrize("semitones", [0, .4, 3])
+def test_vibrato_and_slides_are_no_attacks(semitones):
+    time = np.arange(3 * SR) / SR
+    curve = 57 + semitones * np.sin(2 * np.pi * (5.5 if semitones < 1 else .3) * time)
+    phase = 2 * np.pi * np.cumsum(440 * 2 ** ((curve - 69) / 12)) / SR
+    voice = sum(np.sin(k * phase) / k for k in range(1, 20)) * .1
+    assert pitches([(0.0, 3.0, 57.0)], voice=voice) == both(57)
+
+
+def test_pitch_comes_from_the_tracker():
+    assert pitches([(0.0, .48, 48.0)], pitch=track([60] * 40)) == both(60)
+
+
+def test_pitch_ignores_the_slides_at_both_ends():
+    curve = np.concatenate([np.linspace(55, 60, 5), np.full(20, 60), np.linspace(60, 65, 5)])
+    assert pitches([(0.0, .48, 48.0)], pitch=track(curve)) == both(60)
+
+
+def test_model_pitch_is_used_where_the_tracker_is_unsure():
+    assert pitches([(0.0, .48, 48.0)], pitch=track([60] * 40, sure=.4)) == both(48)
 
 
 @pytest.mark.parametrize("offset", [-.45, -.3, 0, .3, .45])
 def test_singer_off_a440_keeps_semitone_steps(offset):
     midis = 60, 61, 62, 61, 64
     wobble = .1, -.1, .1, -.1, 0      # takes some past the half semitone
-    assert pitches(sung(*((midi + offset + w, .48) for midi, w in zip(midis, wobble)))) == both(*midis)
+    assert pitches(in_a_row(*((m + offset + w, .48) for m, w in zip(midis, wobble)))) == both(*midis)
+
+
+def test_both_versions_share_one_tuning():
+    detailed = in_a_row((60.3, .48), (62.3, .48), (64.6, .1))
+    assert pitches(detailed, detailed[2:]) == ([60, 62, 64], [64])
 
 
 def test_no_tuning_is_removed_when_pitches_do_not_agree_on_one():
     # Four cancel out, so the last one alone would shift them all by .45.
-    spoken = sung((60.1, .48), (63.35, .48), (66.6, .48), (69.85, .48), (72.45, .24))
+    spoken = in_a_row((60.1, .48), (63.35, .48), (66.6, .48), (69.85, .48), (72.45, .24))
     assert pitches(spoken) == both(60, 63, 67, 70, 72)
 
 
-def test_scoop_is_named_by_the_pitch_it_settles_on():
-    steady = np.repeat([60., 64., 67.], 50)   # sets the tuning to A440
-    scoop = np.concatenate([np.linspace(68.9, 69.7, 10), np.full(40, 69.7)])
-    assert pitches(track(np.concatenate([steady, scoop]))) == both(60, 64, 67, 70)
+def test_no_notes():
+    assert pitches([]) == both()
 
 
-def test_silence_has_no_notes():
-    assert pitches(sung((None, 1))) == both()
+def test_no_simple_notes_is_no_singing():
+    assert pitches([(0.0, .1, 60.0)], []) == both()
 
 
-WEAK = .08, .7, -20.0       # enough for a detailed note, too little for a simple one
-UNSURE = .16, .75, -20.0    # enough for both
+def test_simple_notes_that_are_all_fake_are_no_singing():
+    far = [(0.0, .16, 60.0), (.4, .56, 70.0)]   # two unsure leaps that drop each other
+    assert pitches([(1.0, 1.5, 60.0)], far) == both()
 
 
-@pytest.mark.parametrize("parts", [
-    [(60, *WEAK)],
-    [(60, *UNSURE), (None, .2), (70, *UNSURE), (None, .2), (62, *WEAK)],   # two leaps that drop each other
-])
-def test_no_simple_notes_is_no_singing(parts):
-    assert pitches(sung(*parts)) == both()
-
-
-def test_faint_leakage_between_phrases_is_not_a_note():
-    leak = (64, .5, 1.0, -65.0)
-    assert pitches(sung(leak, (69, 1), leak)) == both(69)
+def test_blips_are_dropped():
+    assert pitches(in_a_row((60, .48), (62, .04), (64, .05), (65, .48))) == both(60, 64, 65)
 
 
 def test_notes_are_plain_ordered_and_do_not_overlap():
-    for first, second in transcribe(sung((60, .48), (62, .48))):
-        assert first.start == 0
-        assert first.end <= second.start
-        assert second.end == pytest.approx(.96)
-        assert [type(v) for v in (first.start, first.end, first.midi)] == [float, float, int]
+    uneven = [(i / 3, (i + 1) / 3, np.float32(60)) for i in np.arange(9)]
+    for notes in melodies(uneven):
+        assert len(notes) == 9
+        assert all(a.end <= b.start for a, b in zip(notes, notes[1:]))
+        assert {type(v) for n in notes for v in (n.start, n.end)} == {float}
+        assert {type(n.midi) for n in notes} == {int}
 
 
 @pytest.mark.parametrize("leap, dropped", [
     ((69, .16, .75), True),
     ((53, .16, .75), True),
+    ((36, .2, .1), True),
     ((70, .16, .9), False),       # sure, so really sung
     ((70, .24, .75), False),      # long
     ((68, .16, .75), False),      # 7 semitones is a normal leap
 ])
 def test_fake_leaps_are_dropped(leap, dropped):
-    around = (60, .48), (62, .48)
-    expected = [60, 62, *([] if dropped else [leap[0]]), 60, 62]
-    assert pitches(sung(*around, (*leap, -20.0), *around)) == both(*expected)
+    midi, seconds, sure = leap
+    parts = (60, .48), (62, .48), (midi, seconds), (60, .48), (62, .48)
+    curve = np.concatenate([np.full(round(length / FRAME), m) for m, length in parts])
+    expected = [60, 62, *([] if dropped else [midi]), 60, 62]
+    assert pitches(in_a_row(*parts), pitch=track(curve, np.where(curve == midi, sure, 1))) == both(*expected)
 
 
 def test_leap_without_neighbours_is_kept():
-    alone = (70, .16, .75, -20.0)
-    assert pitches(sung((60, .48), (None, 4), alone, (None, 4), (60, .48))) == both(60, 70, 60)
+    assert pitches([(0.0, .48, 60.0), (4.5, 4.66, 70.0), (8.7, 9.2, 60.0)]) == both(60, 70, 60)
 
 
-def test_simple_melody_leaves_out_ornaments():
-    assert pitches(sung((60, .48), (61, .128), (60, .48))) == ([60, 61, 60], [60])
+def spans(*parts):   # phrases in seconds
+    return [(first / SR, last / SR) for first, last in phrases(np.concatenate(parts), SR)]
 
 
-@pytest.mark.parametrize("midis", [(60, 62, 64, 65, 67, 69, 71, 72), range(60, 72)])
-def test_simple_melody_keeps_fast_runs(midis):
-    assert pitches(sung(*((midi, .144) for midi in midis))) == both(*midis)
+def test_phrases_split_at_silence_with_a_margin():
+    first, second = spans(quiet(1), tone(1), quiet(1), tone(1), quiet(1))
+    assert first == pytest.approx((.9, 2.1), abs=.15)
+    assert second == pytest.approx((2.9, 4.1), abs=.15)
+
+
+def test_short_pause_does_not_split_a_phrase():
+    assert len(spans(tone(1), quiet(.25), tone(1))) == 1
+
+
+def test_joined_phrases_stay_under_twenty_seconds_and_do_not_overlap():
+    found = spans(*[tone(6), quiet(.25)] * 7)
+    assert len(found) == 3
+    assert all(last - first < 20 for first, last in found)
+    assert all(a[1] <= b[0] for a, b in zip(found, found[1:]))
+
+
+def test_long_phrase_is_cut_where_it_is_quietest():
+    first, second = spans(tone(16), tone(.5) * .1, tone(10))   # soft, but no silence
+    assert first[0] == 0
+    assert first[1] == second[0] == pytest.approx(16.25, abs=.25)
+    assert second[1] == pytest.approx(26.5, abs=.01)
+
+
+def test_phrases_stay_inside_the_audio():
+    voice = tone(1)
+    assert phrases(voice, SR) == [(0, len(voice))]
+
+
+def test_faint_leakage_between_phrases_is_not_a_phrase():
+    leak = tone(1) * .005
+    (first, last), = spans(leak, tone(1), leak)
+    assert (first, last) == pytest.approx((.9, 2.1), abs=.15)
 
 
 def test_faint_leakage_is_not_singing():
@@ -162,7 +232,7 @@ def test_midi_tempo_defaults_to_120(tmp_path):
     assert pretty_midi.PrettyMIDI(str(tmp_path / "m.mid")).get_tempo_changes()[1][0] == 120
 
 
-def test_swift_f0_does_not_send_usage_data():
+def test_onnxruntime_does_not_send_usage_data():
     code = ("import os, sys, chordout.models as m; assert 'onnxruntime' not in sys.modules; "
             "print(os.environ['ORT_DISABLE_TELEMETRY'])")
     env = {k: v for k, v in os.environ.items() if k != "ORT_DISABLE_TELEMETRY"}

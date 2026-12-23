@@ -78,7 +78,7 @@ Each dot is a beat on which the chord continues. The voice line lists each bar's
 
 With nothing picked, Play covers the whole song. Picking bars stops the sound. Pause keeps the place.
 
-**Simple and detailed (user request).** The detailed melody keeps quick slides and ornaments as notes. In the simple one a pitch must hold longer to become a note, so most of them join the note beside them; its sheet rounds to eighth notes. The switch opens on Simple and changes the notes on the strip, the melody sound and the sheet music together, also while playing. A song without singing has no switch.
+**Simple and detailed (user request).** The detailed melody keeps quick slides and ornaments as notes. The simple one starts a new note only where the model is surer of one, so most of them join the note beside them; its sheet rounds to eighth notes. The switch opens on Simple and changes the notes on the strip, the melody sound and the sheet music together, also while playing. A song without singing has no switch.
 
 ## Approaches considered
 
@@ -118,13 +118,16 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
 2. **Beats and bars:** `beat-this`, which returns beats and downbeats in seconds. Where the model mixed two beat levels, long gaps are split so the beats are even, but never faster than 140 BPM. Two half bars in a row become one bar. Tempo is 60 / median beat gap.
 3. **Separation:** `demucs`, default `htdemucs` model. The instrumental is the sum of the non-vocal stems.
 4. **Vocal to MIDI (our code):**
-   - `swift-f0` on the voice gives pitch, confidence and loudness every 16 ms. Its model ships in the package (MIT licence). It replaced `librosa.pyin`, which was off the beat and weak on high and low notes.
-   - Ignore pitch where the voice track is only faint leakage.
-   - `swift-f0` also splits the pitch into notes. A new pitch must hold for about 50 ms in the detailed melody and 120 ms in the simple one; a leap needs half of that.
+   - GAME 1.0.3 medium (openvpi, MIT licence, ONNX) finds the notes, so a pitch repeated on a new syllable is a new note. The user rejected splitting by pitch alone, which merged those. A note edge needs a score of 0.05 in the detailed melody and 0.2 in the simple one.
+   - The voice is given to GAME in phrases, split at silence and never over 20 s: its memory grows with the square of the length. It samples at random, so a fixed seed keeps the notes the same for the same audio.
+   - GAME's files (180 MB) are downloaded from its GitHub release the first time a song has singing, checked by SHA-256, and kept in `~/.cache/chordout`.
+   - **FFT (user request):** a note is also cut where the voice's spectrum clearly gains new sound, away from the note's edges.
+   - `swift-f0` on the voice gives pitch and confidence every 16 ms. A note's pitch is the median over its middle, or GAME's own where `swift-f0` is unsure. Its model ships in the package (MIT licence). It replaced `librosa.pyin`, which was off the beat and weak on high and low notes.
+   - Skip all of this where the voice track is only faint leakage. Drop notes under 50 ms.
    - Remove the singer's overall tuning offset, then round to semitones. If the notes don't agree on an offset (rap, speech), remove none.
-   - Drop fake leaps: notes under 0.2 s, 8 or more semitones from the notes around them, where the pitch was unsure. Confident high notes stay.
+   - Drop fake leaps: notes of 0.2 s or less, 8 or more semitones from the notes around them, where the pitch was unsure. Confident high notes stay.
    - Write MIDI with `pretty_midi`, which `lv-chordia` already installs.
-   - Repeated notes sung on one pitch without a gap will merge into one. Accept this and state it as a known limit. A short real leap with an unsure pitch can be dropped, and a confident wrong one can stay.
+   - Some syllables are still missed and some notes cut in two; the user prefers extra notes to missing ones. A short real leap with an unsure pitch can be dropped, and a confident wrong one can stay.
 5. **Key:** correlate how long each note sounds in the recognised chords with major and minor key profiles. Used for the header and to choose sharps or flats (Bb rather than A#).
 6. **Layout (our code):** snap chord changes to the nearest beat. If two land on one beat, keep the one lasting longer. Translate labels such as `A:min9` to `Am9`, and slash degrees such as `C:maj/3` to `C/E`. No chord prints as `N.C.`.
 7. **Sheet music:** LilyPond 2.26, installed with `brew install lilypond`. (The PyPI package is an old Intel-only build.)
@@ -146,12 +149,13 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
 - No usable bars found: lay chords out by timestamp instead, and say so. Skip the sheet music; the player's sections are then chords instead of bars.
 - LilyPond not installed: stop before the slow steps and give the install command.
 - LilyPond fails on a song: the one exception to all-or-nothing. Keep every other file and `sheet.ly`, and say the PDF is missing. If only one version's sheet was drawn, the player shows it for both, with a note.
+- The note model can't be downloaded: one-line error, nothing written. The next run tries again.
 - The browser can't be opened: print the path of the player.
 
 ## Checking it
 
 - **First task, before building the rest:** install the three tools together and run each on one real song. None has been run yet, and this is the biggest technical unknown. Report run time.
-- **Automated tests** for our own logic: chord-name translation, beat snapping, note splitting (from synthetic tones of known pitch), sheet layout, note rounding, the LilyPond script, chord pitches and the player's data. No model downloads in these tests.
+- **Automated tests** for our own logic: chord-name translation, beat snapping, phrases, attacks and note pitches (from synthetic tones), sheet layout, note rounding, the LilyPond script, chord pitches and the player's data. No model downloads in these tests.
 - **Accuracy check:** about three songs whose chords the user knows, compared bar by bar, with root, chord type and bar position scored separately. The user judges whether it is good enough to use.
 - **Sheet music:** LilyPond draws every chord type and a test song without warnings.
 - **Player:** playback logic runs in Node against a pretend audio clock, as part of the tests. Scrolling, sound and look are checked in a real browser.
