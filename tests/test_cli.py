@@ -6,23 +6,41 @@ import soundfile
 
 from chordout import cli, models
 from chordout.cli import main
-from chordout.song import Chord, Song
+from chordout.song import Chord, Note, Song
 
 
-def small_song(title):
+def small_song(title, notes):
     return Song(title, "C", False, 120.0, [0.0, 0.5, 1.0, 1.5], [0.0],
-                [Chord(0.0, 2.0, "C:maj")], [])
+                [Chord(0.0, 2.0, "C:maj")], notes)
+
+
+def stems(seed=0):   # vocals and instrumental, one second of stereo noise each
+    return np.random.default_rng(seed).normal(0, .1, (2, 2, 44100)).astype("float32")
 
 
 @pytest.fixture
 def mp3(tmp_path, monkeypatch):
     path = tmp_path / "เพลง v1.2.mp3"
     path.touch()
-    monkeypatch.setattr(cli, "analyse", lambda p: small_song(p.stem))
+    song = small_song(path.stem, [Note(0.0, 0.5, 60)])
+    monkeypatch.setattr(cli, "analyse", lambda p: (song, *stems(), 44100))
     return path
 
 
-def wav(path, seconds=2.0, level=0.5):
+@pytest.fixture
+def mp3_without_notes(mp3, monkeypatch):
+    monkeypatch.setattr(cli, "analyse", lambda p: (small_song(p.stem, []), *stems(), 44100))
+    return mp3
+
+
+@pytest.fixture
+def no_models(monkeypatch):
+    monkeypatch.setattr(models, "recognise_chords", lambda path: [])
+    monkeypatch.setattr(models, "find_beats", lambda audio, sr: ([], []))
+    monkeypatch.setattr(models, "separate", lambda path: (*stems() * [[[0]], [[1]]], 44100))
+
+
+def wav(path, seconds=6.0, level=0.5):   # long enough for librosa's key estimate
     t = np.arange(int(22050 * seconds)) / 22050
     soundfile.write(path, level * np.sin(2 * np.pi * 440 * t), 22050)
     return path
@@ -35,6 +53,26 @@ def test_writes_folder_named_after_song(mp3):
     text = (folder / "song.json").read_text(encoding="utf-8")
     assert "เพลง" in text
     assert json.loads(text)["chords"][0]["start"] == 0
+
+
+def test_all_files_written(mp3):
+    main([str(mp3)])
+    assert {p.name for p in (mp3.parent / "เพลง v1.2").iterdir()} == {
+        "chords.txt", "song.json", "melody.mid", "vocals.wav", "instrumental.wav"}
+
+
+def test_separated_audio_is_stereo_and_not_swapped(mp3):
+    main([str(mp3)])
+    for name, expected in zip(("vocals", "instrumental"), stems()):
+        audio, sr = soundfile.read(mp3.parent / "เพลง v1.2" / f"{name}.wav")
+        assert sr == 44100
+        assert audio == pytest.approx(expected.T, abs=1e-4)
+
+
+def test_no_singing_skips_midi_and_says_so(mp3_without_notes, capsys):
+    main([str(mp3_without_notes)])
+    assert not (mp3_without_notes.parent / "เพลง v1.2" / "melody.mid").exists()
+    assert "No singing found" in capsys.readouterr().out
 
 
 def test_relative_path(mp3, monkeypatch):
@@ -57,6 +95,15 @@ def test_missing_file(tmp_path, capsys):
     assert "not found" in capsys.readouterr().err
 
 
+def test_no_extension(tmp_path, capsys):
+    path = tmp_path / "song"
+    path.write_text("audio")
+    assert main([str(path)]) == 1
+    err = capsys.readouterr().err
+    assert "extension" in err
+    assert "already exists" not in err
+
+
 def test_not_audio(tmp_path, capfd):           # uses the real analyse; capfd sees the C decoders
     bad = tmp_path / "bad.mp3"
     bad.write_text("hello")
@@ -67,7 +114,7 @@ def test_not_audio(tmp_path, capfd):           # uses the real analyse; capfd se
     assert list(tmp_path.iterdir()) == [bad]
 
 
-@pytest.mark.parametrize("seconds, level", [(2.0, 0.0), (2.0, 1e-4), (0.0, 0.0)])
+@pytest.mark.parametrize("seconds, level", [(6.0, 0.0), (6.0, 1e-4), (0.0, 0.0)])
 def test_silent_audio_is_refused_quietly(tmp_path, capsys, recwarn, seconds, level):
     quiet = wav(tmp_path / "quiet.wav", seconds, level)
     assert main([str(quiet)]) == 1
@@ -78,28 +125,41 @@ def test_silent_audio_is_refused_quietly(tmp_path, capsys, recwarn, seconds, lev
     assert list(tmp_path.iterdir()) == [quiet]
 
 
-def test_models_finding_nothing_still_writes(tmp_path, monkeypatch):
+def test_models_finding_nothing_still_writes(tmp_path, no_models):
     tone = wav(tmp_path / "tone.wav")
-    monkeypatch.setattr(models, "recognise_chords", lambda path: [])
-    monkeypatch.setattr(models, "find_beats", lambda audio, sr: ([], []))
     assert main([str(tone)]) == 0
     assert "No bars found" in (tmp_path / "tone" / "chords.txt").read_text(encoding="utf-8")
     song = json.loads((tmp_path / "tone" / "song.json").read_text(encoding="utf-8"))
     assert song["tempo"] is None
-    assert song["chords"] == song["beats"] == []
+    assert song["chords"] == song["beats"] == song["notes"] == []
 
 
-def test_analyse_gives_models_mono_audio_and_takes_tempo_from_beats(tmp_path, monkeypatch):
+def test_analyse_gives_models_mono_audio_and_takes_tempo_from_beats(tmp_path, no_models, monkeypatch):
+    tone, sr = soundfile.read(wav(tmp_path / "tone.wav"))
     stereo = tmp_path / "stereo.wav"
-    soundfile.write(stereo, np.full((22050, 2), 0.1), 22050)
+    soundfile.write(stereo, np.stack([tone, tone], axis=1), sr)
 
     def beats(audio, sr):
-        assert audio.shape == (22050,) and sr == 22050
+        assert audio.shape == tone.shape and sr == 22050
         return [0.0, 0.5, 1.0, 1.6], [0.0]
 
-    monkeypatch.setattr(models, "recognise_chords", lambda path: [])
     monkeypatch.setattr(models, "find_beats", beats)
-    assert cli.analyse(stereo).tempo == pytest.approx(120)
+    assert cli.analyse(stereo)[0].tempo == pytest.approx(120)
+
+
+def test_analyse_transcribes_the_voice(tmp_path, no_models, monkeypatch):
+    a4 = np.tile(.5 * np.sin(2 * np.pi * 440 * np.arange(44100) / 44100), (2, 1))
+    c4 = np.tile(.5 * np.sin(2 * np.pi * 261.63 * np.arange(44100) / 44100), (2, 1))
+    monkeypatch.setattr(models, "separate", lambda path: (a4, c4, 44100))
+    song, vocals, instrumental, sr = cli.analyse(wav(tmp_path / "tone.wav"))
+    assert [n.midi for n in song.notes] == [69]
+    assert vocals is a4 and instrumental is c4 and sr == 44100
+
+
+def test_analyse_skips_the_melody_of_faint_leakage(tmp_path, no_models, monkeypatch):
+    tone = np.tile(.5 * np.sin(2 * np.pi * 440 * np.arange(44100) / 44100), (2, 1))
+    monkeypatch.setattr(models, "separate", lambda path: (tone * .003, tone, 44100))
+    assert cli.analyse(wav(tmp_path / "tone.wav"))[0].notes == []
 
 
 @pytest.mark.parametrize("error", [KeyboardInterrupt, OSError])

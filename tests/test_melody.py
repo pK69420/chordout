@@ -3,7 +3,7 @@ import numpy as np
 import pretty_midi
 import pytest
 
-from chordout.melody import frames_to_notes, transcribe, write_midi
+from chordout.melody import frames_to_notes, has_singing, transcribe, write_midi
 from chordout.song import Note
 
 STEP = 0.01
@@ -58,6 +58,18 @@ def test_semitone_step_splits():
     assert notes[1].start == pytest.approx(30 * HOP, abs=.03)
 
 
+@pytest.mark.parametrize("offset", [-.45, -.3, 0, .3, .45])
+def test_singer_off_a440_keeps_semitone_steps(offset):
+    notes = sung(np.repeat([60., 61., 62., 61., 64.], 20) + offset)
+    assert [n.midi for n in notes] == [60, 61, 62, 61, 64]
+
+
+def test_scoop_is_named_by_the_pitch_it_settles_on():
+    steady = np.repeat([60., 64., 67.], 40)   # sets the tuning to A440
+    scoop = np.concatenate([np.linspace(68.9, 69.7, 10), np.full(30, 69.7)])
+    assert [n.midi for n in sung(np.concatenate([steady, scoop]))] == [60, 64, 67, 70]
+
+
 def test_blip_is_dropped():
     assert notes_from((None, .3), (72, .04), (None, .3)) == []
 
@@ -88,6 +100,26 @@ def test_notes_touching_both_ends_are_plain_and_ordered():
 def test_real_tone():
     tone = .5 * np.sin(2 * np.pi * 440 * np.arange(22050) / 22050)
     assert [n.midi for n in transcribe(tone, 22050)] == [69]
+
+
+def test_faint_leakage_between_phrases_is_not_a_note():
+    tone = .5 * np.sin(2 * np.pi * 440 * np.arange(22050) / 22050)
+    leak = .0005 * np.sin(2 * np.pi * 330 * np.arange(22050) / 22050)
+    assert [n.midi for n in transcribe(np.concatenate([leak, tone, leak]), 22050)] == [69]
+
+
+def test_faint_leakage_is_not_singing():
+    noise = np.random.default_rng(0).normal(0, .1, (2, 44100))
+    assert has_singing(noise, noise)
+    assert not has_singing(noise * .003, noise)
+    assert not has_singing(noise * 0, noise * 0)
+
+
+def test_one_sung_second_in_a_long_song_is_singing():
+    noise = np.random.default_rng(0).normal(0, .1, (2, 60 * 44100))
+    vocals = np.zeros_like(noise)
+    vocals[:, -44100:] = noise[:, -44100:] * .02
+    assert has_singing(vocals, noise)
 
 
 def test_midi_round_trip(tmp_path):

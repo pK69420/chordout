@@ -12,6 +12,18 @@ SMOOTH = 0.15  # median window, wide enough to flatten vibrato
 SHORTEST = 0.1
 HOLD = 0.75  # semitones; over half, so a pitch between two keys doesn't flip between them
 PITCH_SR = 22050
+FAINT = 0.01  # 40 dB below the loudest second; leakage where nobody sings is fainter still
+
+
+def _loudest_second(audio: np.ndarray, sr: int) -> float:
+    """RMS of the loudest second of mono or channels-first audio."""
+    power = np.atleast_2d(audio**2).mean(axis=0)
+    return float(np.sqrt(np.add.reduceat(power, np.arange(0, len(power), sr)).max() / sr))
+
+
+def has_singing(vocals: np.ndarray, instrumental: np.ndarray) -> bool:
+    """Whether separated stems (44.1 kHz) hold a voice, not just faint leakage."""
+    return _loudest_second(vocals, 44100) > FAINT * _loudest_second(instrumental, 44100)
 
 
 def frames_to_notes(f0: np.ndarray, times: np.ndarray) -> list[Note]:
@@ -22,17 +34,22 @@ def frames_to_notes(f0: np.ndarray, times: np.ndarray) -> list[Note]:
     half = round(SMOOTH / step) // 2
     midi = librosa.hz_to_midi(f0)
     voiced = ~np.isnan(midi)
+    if not voiced.any():
+        return []
+    # How far the singer sits from A440, as the average angle around one semitone.
+    midi -= np.angle(np.exp(2j * np.pi * midi[voiced]).mean()) / (2 * np.pi)
     pitch = np.full(len(midi), -1)  # -1 is silence
     for run in np.split(np.arange(len(midi)), np.flatnonzero(np.diff(voiced)) + 1):
         if voiced[run[0]]:
             padded = np.pad(midi[run], half, mode="edge")
             windows = np.lib.stride_tricks.sliding_window_view(padded, 2 * half + 1)
             smooth = np.median(windows, axis=1)
-            held = round(smooth[0])
-            for i, value in zip(run, smooth):
-                if abs(value - held) > HOLD:
-                    held = round(value)
-                pitch[i] = held
+            held = [round(smooth[0])]
+            for value in smooth[1:]:
+                held.append(round(value) if abs(value - held[-1]) > HOLD else held[-1])
+            for part in np.split(np.arange(len(run)), np.flatnonzero(np.diff(held)) + 1):
+                # By its median, as a note often starts with a scoop up to its pitch.
+                pitch[run[part]] = round(np.median(smooth[part]))
     edges = [0, *(np.flatnonzero(np.diff(pitch)) + 1), len(pitch)]
     at = [*times.tolist(), float(times[-1]) + step]
     return [
@@ -49,6 +66,8 @@ def transcribe(vocals: np.ndarray, sr: int) -> list[Note]:
     f0, _, _ = librosa.pyin(
         y, fmin=librosa.note_to_hz("C2"), fmax=librosa.note_to_hz("C6"), sr=PITCH_SR
     )
+    level = librosa.feature.rms(y=y)[0]  # same frames as pyin by default
+    f0[level < FAINT * _loudest_second(y, PITCH_SR)] = np.nan
     return frames_to_notes(f0, librosa.times_like(f0, sr=PITCH_SR))
 
 

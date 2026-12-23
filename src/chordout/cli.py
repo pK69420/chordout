@@ -12,8 +12,10 @@ from pathlib import Path
 
 import librosa
 import numpy as np
+import soundfile
 
 from chordout import models
+from chordout.melody import has_singing, transcribe, write_midi
 from chordout.names import estimate_key
 from chordout.sheet import render_sheet
 from chordout.song import Song
@@ -56,7 +58,8 @@ def _load(path: Path) -> tuple[np.ndarray, int]:
     return audio, int(sr)
 
 
-def analyse(path: Path) -> Song:
+def analyse(path: Path) -> tuple[Song, np.ndarray, np.ndarray, int]:
+    """The song, its vocals and instrumental (channels-first), and their sample rate."""
     _say("Reading audio...")
     audio, sr = _load(path)
     _say("Recognising chords...")
@@ -66,10 +69,19 @@ def analyse(path: Path) -> Song:
     _say("Estimating key...")
     key, flats = estimate_key(librosa.feature.chroma_cqt(y=audio, sr=sr).mean(axis=1))
     tempo = float(60 / np.median(np.diff(beats))) if len(beats) > 1 else None
-    return Song(path.stem, key, flats, tempo, beats, downbeats, chords, [])
+    _say("Separating the voice...")
+    vocals, instrumental, stem_sr = models.separate(path)
+    notes = []
+    if has_singing(vocals, instrumental):
+        _say("Writing down the melody...")
+        notes = transcribe(vocals.mean(axis=0), stem_sr)
+    song = Song(path.stem, key, flats, tempo, beats, downbeats, chords, notes)
+    return song, vocals, instrumental, stem_sr
 
 
-def save(song: Song, folder: Path) -> None:
+def save(
+    song: Song, vocals: np.ndarray, instrumental: np.ndarray, sr: int, folder: Path
+) -> None:
     """All files or none: build beside the target, then rename into place."""
     with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".chordout-") as temporary:
         out = Path(temporary) / "out"
@@ -77,6 +89,10 @@ def save(song: Song, folder: Path) -> None:
         (out / "chords.txt").write_text(render_sheet(song), encoding="utf-8")
         data = json.dumps(asdict(song), ensure_ascii=False, indent=1, allow_nan=False)
         (out / "song.json").write_text(data + "\n", encoding="utf-8")
+        if song.notes:
+            write_midi(song.notes, song.tempo, out / "melody.mid")
+        soundfile.write(out / "vocals.wav", vocals.T, sr)
+        soundfile.write(out / "instrumental.wav", instrumental.T, sr)
         out.rename(folder)
 
 
@@ -88,13 +104,17 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if not path.is_file():
             raise InputError(f"{path} not found")
+        if folder == path:
+            raise InputError(f"{path} has no extension; add one, such as .mp3")
         if folder.exists():
             raise InputError(f"{folder} already exists; move or rename it first")
-        song = analyse(path)
+        song, vocals, instrumental, sr = analyse(path)
+        if not song.notes:
+            _say("No singing found, so there is no melody.")
         _say("Writing files...")
-        save(song, folder)
+        save(song, vocals, instrumental, sr, folder)
     except InputError as error:
         print(f"chordout: {error}", file=sys.stderr)
         return 1
-    _say(f"Done: {folder / 'chords.txt'}")
+    _say(f"Done: {folder}")
     return 0

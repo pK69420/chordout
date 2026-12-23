@@ -1,6 +1,7 @@
 """The three pretrained models. Each is imported inside its function because they load slowly."""
 
 import io
+import logging
 import sys
 import warnings
 from contextlib import redirect_stderr
@@ -44,6 +45,10 @@ def separate(path: Path) -> tuple[np.ndarray, np.ndarray, int]:
     from demucs.api import Separator
     from demucs.audio import convert_audio
 
+    # Advice from huggingface.co to sign in, which downloading the model doesn't need.
+    logging.getLogger("huggingface_hub.utils._http").addFilter(
+        lambda record: "unauthenticated requests" not in record.getMessage()
+    )
     device = "mps" if torch.backends.mps.is_available() else "cpu"
     separator = Separator("htdemucs", device=device)
     # Not separate_audio_file: it keeps MP3 padding, so stems lag the beats and chords by 25 ms.
