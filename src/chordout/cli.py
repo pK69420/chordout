@@ -17,7 +17,7 @@ import numpy as np
 import soundfile
 
 from chordout import models
-from chordout.lily import engrave, to_lilypond
+from chordout.lily import EIGHTH, engrave, to_lilypond
 from chordout.melody import has_singing, simplify, transcribe, write_midi
 from chordout.names import chord_pitches, estimate_key
 from chordout.sheet import even_bars, even_beats, has_bars, render_sheet
@@ -102,14 +102,11 @@ def analyse(path: Path) -> tuple[Song, np.ndarray, np.ndarray, int]:
     return song, vocals, instrumental, stem_sr
 
 
-def _engrave_all(versions: dict[str, Song], folder: Path) -> dict[str, list[str]]:
+def _engrave_all(scripts: dict[str, str], folder: Path) -> dict[str, list[str]]:
     """Sheet music for each version at once, and the SVG pages of those LilyPond could draw."""
     pages = {}
     with ThreadPoolExecutor() as pool:
-        jobs = {
-            name: pool.submit(engrave, to_lilypond(song), folder, name)
-            for name, song in versions.items()
-        }
+        jobs = {name: pool.submit(engrave, ly, folder, name) for name, ly in scripts.items()}
         for name, job in jobs.items():
             try:
                 pages[name] = job.result()
@@ -137,7 +134,10 @@ def save(
         soundfile.write(out / "vocals.wav", vocals.T, sr)
         soundfile.write(out / "instrumental.wav", instrumental.T, sr)
         if has_bars(song):
-            _engrave_all({"sheet": simple} | ({"sheet-detailed": song} if song.notes else {}), out)
+            scripts = {"sheet": to_lilypond(simple, EIGHTH)}
+            if song.notes:
+                scripts["sheet-detailed"] = to_lilypond(song)
+            _engrave_all(scripts, out)
         out.rename(folder)
 
 

@@ -32,9 +32,12 @@ This creates a folder `My Song/` beside the MP3:
 | `vocals.wav` | the voice alone |
 | `instrumental.wav` | everything except the voice |
 
-The **detailed** melody is every note chordout heard. The **simple** one is easier to read: it
-leaves out short stray leaps, folds quick slides and ornaments into the note beside them, and joins
-a note that this split in two.
+The **detailed** melody is every note chordout heard. The **simple** one is easier to follow. In
+the sound (`melody.mid`), the Voice line and the sheet, it leaves out short stray leaps, folds a
+quick slide or ornament into a held note beside it, and joins a note that this split in two.
+Repeated notes and fast runs stay as sung. On the page only, `sheet.pdf` also rounds notes to
+eighth notes, while `sheet-detailed.pdf` keeps sixteenths. `melody.mid`, the Voice line and
+`simple_notes` keep the real timing.
 
 If nobody sings, there is no Voice line, no MIDI file and only one sheet. The staff then has slashes only.
 If no bars are found, there is no sheet music.
@@ -57,9 +60,10 @@ If the folder already exists, chordout stops and leaves it alone.
 - Repeated notes on one pitch with no gap between them become one long note.
 - The melody is one line. Harmonies and backing vocals can confuse it.
 - Notes follow the singer's own tuning, so a singer far off pitch can come out a semitone too high or low.
-- Sheet music rounds notes to the nearest sixteenth, and closes gaps of one sixteenth between notes.
-  Triplets and swing come out as sixteenths, and 6/8 songs may get another time signature. If two
-  notes round to the same start, only the longer is printed.
+- The detailed sheet rounds notes to the nearest sixteenth, and closes gaps of one sixteenth between
+  notes. The simple sheet rounds to the nearest eighth and keeps every eighth rest. Triplets and swing come out as sixteenths or eighths, and 6/8 songs may get another time signature. If two
+  notes round to the same start, only the longer is printed, so the simple sheet can leave out
+  quick notes that `melody.mid` plays.
 - Very long titles are shrunk to fit on one line of the sheet music.
 - Sung notes start and stop loosely, so the staff has many short notes and rests. It is a draft to
   tidy, not a finished score.

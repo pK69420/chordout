@@ -110,6 +110,18 @@ def test_simple_and_detailed_melody_in_their_files(mp3_with_scoop):
     assert "b16" in (folder / "sheet-detailed.ly").read_text(encoding="utf-8")
 
 
+def test_only_the_simple_sheet_is_rounded_to_eighths(mp3, monkeypatch):
+    held = [Note(0.0, 0.625, 60)]      # five sixteenths
+    monkeypatch.setattr(cli, "analyse", lambda p: (small_song(p.stem, held), *stems(), 44100))
+    main([str(mp3)])
+    folder = mp3.parent / "เพลง v1.2"
+    assert "c'16" not in (folder / "sheet.ly").read_text(encoding="utf-8")
+    assert "c'16" in (folder / "sheet-detailed.ly").read_text(encoding="utf-8")
+    assert json.loads((folder / "song.json").read_text(encoding="utf-8"))["simple_notes"][0]["end"] == 0.625
+    midi = pretty_midi.PrettyMIDI(str(folder / "melody.mid"))
+    assert midi.instruments[0].notes[0].end == pytest.approx(0.625, abs=.01)
+
+
 def test_separated_audio_is_stereo_and_not_swapped(mp3):
     main([str(mp3)])
     for name, expected in zip(("vocals", "instrumental"), stems()):

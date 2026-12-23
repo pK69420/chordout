@@ -182,3 +182,17 @@ def test_simplify_leaves_its_input_alone():
     before = copy.deepcopy(sung)
     simplify(sung)
     assert sung == before
+
+
+@pytest.mark.parametrize("sung", [
+    [(0, .15, 60), (.19, .34, 60)],                                       # a note sung twice, quickly
+    [(0, .1, 60), (.1, .6, 60)],                                          # a short syllable, then a long one
+    [(i * .15, i * .15 + .15, m) for i, m in enumerate([60, 62, 64, 65, 67, 69, 71, 72])],   # a fast scale
+    [(i * .15, i * .15 + .15, 60 + i) for i in range(12)],                # a fast chromatic run
+])
+def test_simplify_keeps_repeats_and_fast_passages(sung):
+    assert simplify(line(*sung)) == line(*sung)
+
+
+def test_simplify_folds_a_slide_into_a_held_note():
+    assert simplify(line((0, .1, 58), (.1, .2, 59), (.2, 1, 60))) == line((0, 1, 60))

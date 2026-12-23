@@ -14,6 +14,7 @@ from chordout.sheet import bar_starts, grid_end, snap_chords
 from chordout.song import Note, Song
 
 STEPS = 4  # per beat; a beat is a quarter note
+EIGHTH = STEPS // 2  # what the simple sheet rounds to
 DURATIONS = {16: "1", 12: "2.", 8: "2", 6: "4.", 4: "4", 3: "8.", 2: "8", 1: "16"}
 # How chords are entered in LilyPond, by our quality.
 MODIFIERS = {quality: ":" + name for quality, name in QUALITIES.items()} | {
@@ -90,13 +91,16 @@ def _durations(steps: int, start: int = 0) -> list[str]:
     return out
 
 
-def quantise(notes: list[Note], beats: list[float]) -> list[tuple[int, int, int]]:
-    """Notes as (start, length, midi) in sixteenths from the first beat, one at a time."""
+def quantise(notes: list[Note], beats: list[float], unit: int = 1) -> list[tuple[int, int, int]]:
+    """Notes as (start, length, midi) in sixteenths from the first beat, one at a time.
+
+    Starts and ends fall on multiples of `unit` sixteenths.
+    """
     grid = [*beats, grid_end(beats)]
     total = STEPS * len(beats)
 
     def step(time: float) -> int:
-        return round(STEPS * float(np.interp(time, grid, range(len(grid)))))
+        return unit * round(STEPS / unit * float(np.interp(time, grid, range(len(grid)))))
 
     longest: dict[int, Note] = {}
     for note in notes:
@@ -108,7 +112,7 @@ def quantise(notes: list[Note], beats: list[float]) -> list[tuple[int, int, int]
     starts = sorted(longest)
     row = []
     for start, after in zip(starts, [*starts[1:], total]):
-        end = min(max(step(longest[start].end), start + 1), after)
+        end = min(max(step(longest[start].end), start + unit), after)
         if after - end == 1 and after < total:  # a breath too short to be worth a rest
             end = after
         row.append((start, end - start, longest[start].midi))
@@ -135,8 +139,8 @@ def _bars(song: Song) -> list[tuple[int, int]]:
     return list(zip(starts, [*starts[1:], len(song.beats)]))
 
 
-def melody_bars(song: Song) -> list[str]:
-    notes = quantise(song.notes, song.beats)
+def melody_bars(song: Song, unit: int = 1) -> list[str]:
+    notes = quantise(song.notes, song.beats, unit)
     # The song as one row of (start, end, midi or None for a rest).
     row = []
     at = 0
@@ -183,12 +187,12 @@ def chord_bars(song: Song) -> list[str]:
     return bars
 
 
-def to_lilypond(song: Song) -> str:
+def to_lilypond(song: Song, unit: int = 1) -> str:
     lengths = [after - first for first, after in _bars(song)]
     pickup = len(lengths) > 1 and lengths[0] < lengths[1]
     melody = []
     beats = 0
-    for i, bar in enumerate(melody_bars(song)):
+    for i, bar in enumerate(melody_bars(song, unit)):
         length = lengths[1] if pickup and i == 0 else lengths[i]
         if length != beats:
             melody.append(rf"\time {length}/4")

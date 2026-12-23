@@ -109,6 +109,13 @@ def _without_strays(notes: list[Note]) -> list[_Part]:
     return parts
 
 
+def _leads(short: _Part, to: _Part) -> bool:
+    """Whether a short note is only a slide or ornament on its neighbour."""
+    # A repeat was sung again, and a run of short notes is the tune itself. A note that has
+    # taken in a fold was long already, so the length covers that too.
+    return 0 < abs(to.midi - short.midi) <= ORNAMENT_SEMITONES and to.end - to.start >= ORNAMENT
+
+
 def _fold_one(parts: list[_Part]) -> bool:
     """Fold the shortest slide or ornament into the note it leads to, or else the one before."""
     for i in sorted(range(len(parts)), key=lambda i: parts[i].end - parts[i].start):
@@ -117,12 +124,10 @@ def _fold_one(parts: list[_Part]) -> bool:
             break
         after = parts[i + 1] if i + 1 < len(parts) else None
         before = parts[i - 1] if i else None
-        if (after and after.start - short.end <= ORNAMENT_GAP
-                and abs(after.midi - short.midi) <= ORNAMENT_SEMITONES):
+        if after and after.start - short.end <= ORNAMENT_GAP and _leads(short, after):
             after.start = short.start
             after.joins_before = True
-        elif (before and short.start - before.end <= ORNAMENT_GAP
-                and abs(before.midi - short.midi) <= ORNAMENT_SEMITONES):
+        elif before and short.start - before.end <= ORNAMENT_GAP and _leads(short, before):
             before.end = short.end
             before.joins_after = True
         else:
