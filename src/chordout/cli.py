@@ -139,7 +139,7 @@ def analyse(path: Path) -> tuple[Song, np.ndarray, np.ndarray, int]:
         voice = vocals.mean(axis=0)
         spans = phrases(voice, stem_sr)
         notes, simple = transcribe(voice, stem_sr, models.track_pitch(voice, stem_sr), spans,
-                                   *models.split_notes(voice, stem_sr, spans))
+                                   *models.split_notes(voice, stem_sr, spans), key, chords)
     song = Song(path.stem, key, flats, tempo, beats, downbeats, chords, notes, simple, meter)
     if not notes:
         _say("No singing found. Writing down a piano piece for the right and left hand...")

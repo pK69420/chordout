@@ -61,6 +61,10 @@ starts a new note only where the model is surer of one, and a note under 0.16 s 
 neighbour within 2 semitones, without a new syllable, becomes part of it. Detailed does that only under 0.08 s.
 Both leave out short, far leaps where the pitch was unsure.
 
+A pitch sung between two semitones is written as the one that belongs to the key or to the chord at that moment.
+A note outside both is written only if it was sung within a quarter of a semitone of it. If too much of the singing
+is clearly outside the estimated key, each pitch simply goes to the nearest semitone.
+
 The time signature is guessed for the whole song, 3/4 or 4/4, and shown as an estimate. Each note is moved to
 the nearest sixteenth, or to a triplet where a stretch of the song is sung in triplets. If two notes land on the
 same step, they share it as 32nds; none is dropped or merged. A note also stays with its chord: one that spills
@@ -164,6 +168,8 @@ If the folder already exists, chordout stops and leaves it alone.
 - The melody is one line. Harmonies and backing vocals can confuse it.
 - Notes follow the singer's own tuning, so a singer far off pitch can come out a semitone too high or low.
   Rap and speech have no tuning to follow, so their notes are only roughly right.
+- Blue notes and other pitches meant to lie between two semitones are written as the one in the key or chord. A note
+  outside both that was sung a little off is lost the same way, and one sung in tune by accident stays.
 - Notes are usually moved by less than 50 ms, so small pushes and delays in the singing are lost; `heard` in
   `song.json` and the recording have them. A gap of a sixteenth or less between notes is closed. Swing comes out
   as sixteenths or triplets, and triplet sixteenths as plain ones.

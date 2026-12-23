@@ -68,6 +68,15 @@ def bass_name(root: str, degree: str, flats: bool) -> str:
     return letter + {-1: "b", 0: "", 1: "#"}[shift]
 
 
+def key_notes(key: str) -> set[int]:
+    """Pitch classes of a key such as `Bbm`: the same for a minor key as for its relative major.
+
+    The raised 7th of a minor key belongs to its V chord, so it is not in here.
+    """
+    tonic = _pitch_class(key.removesuffix("m")) + (3 if key.endswith("m") else 0)
+    return {(tonic + step) % 12 for step in (0, 2, 4, 5, 7, 9, 11)}
+
+
 def note_name(midi: int, flats: bool) -> str:
     """Scientific pitch name: 60 is C4."""
     return f"{(FLATS if flats else SHARPS)[midi % 12]}{midi // 12 - 1}"

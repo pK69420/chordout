@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from chordout.names import chord_name, chord_pitches, estimate_key, note_name
+from chordout.names import SHARPS, chord_name, chord_pitches, estimate_key, key_notes, note_name
 
 
 @pytest.mark.parametrize("label, flats, expected", [
@@ -62,3 +62,11 @@ def test_unknown_quality_plays_its_root():
 def test_no_pitches_gives_c_without_warnings(recwarn):
     assert estimate_key(np.zeros(12)) == ("C", False)
     assert not recwarn.list
+
+
+@pytest.mark.parametrize("key, notes", [
+    ("C", "C D E F G A B"), ("G", "G A B C D E F#"), ("Em", "G A B C D E F#"),
+    ("Bb", "A# C D D# F G A"), ("Bbm", "C# D# F F# G# A# C"), ("F#", "F# G# A# B C# D# F"),
+])
+def test_key_notes(key, notes):
+    assert key_notes(key) == {SHARPS.index(note) for note in notes.split()}

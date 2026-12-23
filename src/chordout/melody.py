@@ -9,7 +9,8 @@ import librosa
 import numpy as np
 import pretty_midi
 
-from chordout.song import Note
+from chordout.names import chord_pitches, key_notes
+from chordout.song import Chord, Note
 
 Sung = tuple[float, float, float]  # start, end and unrounded MIDI pitch
 
@@ -27,6 +28,9 @@ SURE = 0.5  # swift-f0's confidence that a frame is sung
 CLOSE_SEMITONES = 1.5
 STEADY_SEMITONES = 0.5
 STEADY_SHARE = 0.7
+STEADY_FRAMES = 5  # 80 ms; a scoop into a note can slow down for less
+# A median with fewer of the tracked pitches near it than this lies between two pitches and was not sung itself.
+MEDIAN_SHARE = 0.3
 # A shorter note than this, in seconds, can be a slide between two notes of one syllable. Detailed keeps more of them.
 SIMPLE_TRANSITION = 0.16
 DETAILED_TRANSITION = 0.08
@@ -42,6 +46,11 @@ IN_TUNE = 0.2
 FAKE_SECONDS = 0.2
 FAKE_SEMITONES = 8
 FAKE_CONFIDENCE = 0.8
+# A note outside the key and the chord must be this much nearer, in semitones, than the nearest one inside.
+OUTSIDE_SEMITONES = 0.5
+# With more of the singing than this clearly outside the key, the key is wrong for it.
+# Measured: 4% in the right key, 12% in one a fifth away, 17% and up in most others.
+OUTSIDE_SHARE = 0.15
 
 
 def _loudest_second(audio: np.ndarray, sr: int) -> float:
@@ -63,6 +72,26 @@ def _tuning(notes: list[Sung]) -> float:
     angle = np.average([np.exp(2j * np.pi * pitch) for _, _, pitch in notes],
                        weights=[end - start for start, end, _ in notes])
     return float(np.angle(angle) / (2 * np.pi)) if abs(angle) >= IN_TUNE else 0.0
+
+
+def _fitted(notes: list[Sung], key: str, chords: list[Chord]) -> list[Note]:
+    """The notes, with a pitch between two semitones written as the one in the key or the chord at that moment."""
+    scale, fitted = key_notes(key), []
+    for start, end, pitch in notes:
+        middle = (start + end) / 2
+        label = next((chord.label for chord in chords if chord.start <= middle < chord.end), "N")
+        inside = scale | {tone % 12 for tone in chord_pitches(label)}
+        near = range(round(pitch) - 1, round(pitch) + 2)
+        midi = min(near, key=lambda m: abs(m - pitch) + OUTSIDE_SEMITONES * (m % 12 not in inside))
+        fitted.append(Note(start, end, midi))
+    return fitted
+
+
+def _fits_key(notes: list[Sung], key: str) -> bool:
+    """Whether little enough of the singing is clearly outside a key."""
+    scale = key_notes(key)
+    outside = sum(note.end - note.start for note in _fitted(notes, key, []) if note.midi % 12 not in scale)
+    return outside <= OUTSIDE_SHARE * sum(end - start for start, end, _ in notes)
 
 
 def _is_fake(notes: list[Note], i: int, confidence: np.ndarray) -> bool:
@@ -154,7 +183,9 @@ def _sung_pitch(start: float, end: float, midi: float, pitch) -> float:
     found = float(np.median(tracked))
     # A slide or a consonant passes through many pitches; a note of its own stays on one.
     steady = (abs(tracked - found) <= STEADY_SEMITONES).sum()
-    if abs(found - midi) > CLOSE_SEMITONES and steady < max(4, STEADY_SHARE * middle.sum()):
+    if steady < MEDIAN_SHARE * len(tracked):
+        return midi
+    if abs(found - midi) > CLOSE_SEMITONES and steady < max(STEADY_FRAMES, STEADY_SHARE * middle.sum()):
         return midi
     return found
 
@@ -194,11 +225,12 @@ def _join_transitions(notes: list[Note], limit: float, loudness: np.ndarray, gai
 
 def transcribe(
     voice: np.ndarray, sr: int, pitch, spans: list[tuple[int, int]],
-    detailed: list[list[Sung]], simple: list[list[Sung]],
+    detailed: list[list[Sung]], simple: list[list[Sung]], key: str, chords: list[Chord],
 ) -> tuple[list[Note], list[Note]]:
     """The detailed and the simple melody of a mono voice.
 
     `pitch` is its `models.track_pitch`; `detailed` and `simple` are from `models.split_notes` for `spans`.
+    `key` and `chords` settle a pitch between two semitones.
     """
     voice = librosa.resample(voice, orig_sr=sr, target_sr=RATE)
     gain = _new_sound(voice)
@@ -211,9 +243,11 @@ def transcribe(
     # First whole notes, so that a piece without a clear pitch of its own keeps its note's.
     detailed, simple = (pitched(_split(pitched(_join(notes, spans, sr)), attacks)) for notes in (detailed, simple))
     tuning = _tuning(detailed)
+    detailed, simple = ([(start, end, midi - tuning) for start, end, midi in notes] for notes in (detailed, simple))
+    key_fits = _fits_key(detailed, key)
 
     def named(sung: list[Sung], transition: float) -> list[Note]:
-        notes = [Note(start, end, round(midi - tuning)) for start, end, midi in sung]
+        notes = _fitted(sung, key, chords) if key_fits else [Note(start, end, round(midi)) for start, end, midi in sung]
         notes = [note for i, note in enumerate(notes) if not _is_fake(notes, i, pitch.confidence)]
         return _join_transitions(notes, transition, loudness, gain)
 

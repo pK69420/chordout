@@ -345,6 +345,18 @@ def test_analyse_transcribes_the_voice(tmp_path, no_models, monkeypatch):
     assert vocals is voice and instrumental is band and sr == 44100
 
 
+def test_analyse_fits_the_melody_to_key_and_chords(tmp_path, no_models, monkeypatch):
+    monkeypatch.setattr(models, "separate", lambda path: (*stems(), 44100))
+    monkeypatch.setattr(models, "recognise_chords", lambda path: [
+        Chord(0, 1, "G:maj"), Chord(1, 2, "B:maj"), Chord(2, 3, "C:maj"), Chord(3, 4, "D:7"), Chord(4, 6, "G:maj")])
+    monkeypatch.setattr(models, "track_pitch", lambda audio, sr: unsure(60))
+    row = [(i / 2, i / 2 + .4, float(m)) for i, m in enumerate([67, 71, 74.6, 71, 72, 76, 74, 72, 74.6, 71])]
+    monkeypatch.setattr(models, "split_notes", lambda *args: [[row], [row]])
+    song = cli.analyse(wav(tmp_path / "tone.wav"))[0]
+    assert song.key == "G"
+    assert [n.midi for n in song.notes] == [n.midi for n in song.simple] == [67, 71, 75, 71, 72, 76, 74, 72, 74, 71]
+
+
 def test_analyse_skips_the_melody_of_faint_leakage(tmp_path, no_models, monkeypatch):
     tone = np.tile(.5 * np.sin(2 * np.pi * 440 * np.arange(44100) / 44100), (2, 1))
     monkeypatch.setattr(models, "separate", lambda path: (tone * .003, tone, 44100))

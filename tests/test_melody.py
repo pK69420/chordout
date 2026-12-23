@@ -10,7 +10,7 @@ import pytest
 from swift_f0 import PitchResult
 
 from chordout.melody import has_singing, phrases, transcribe, write_midi
-from chordout.song import Note
+from chordout.song import Chord, Note
 
 FRAME = 0.016   # swift-f0's frame spacing
 
@@ -34,12 +34,12 @@ def quiet(seconds):
     return np.zeros(round(seconds * SR))
 
 
-def melodies(detailed, simple=None, pitch=None, voice=None):
+def melodies(detailed, simple=None, pitch=None, voice=None, key="C", chords=()):
     """Transcribes notes as the model gives them; without `pitch` the tracker hears nothing."""
     pitch = track(np.full(1000, np.nan)) if pitch is None else pitch
     simple = detailed if simple is None else simple
     voice = quiet(16) if voice is None else voice
-    return transcribe(voice, SR, pitch, [(0, len(voice))], [detailed], [simple])
+    return transcribe(voice, SR, pitch, [(0, len(voice))], [detailed], [simple], key, chords)
 
 
 def in_a_row(*parts, start=0.0):   # (midi, seconds) one after the other
@@ -193,6 +193,12 @@ def test_real_quick_pitch_change_at_an_attack_survives():
     assert pitches([(0.0, 1.1, 59.0)], pitch=curve, voice=voice) == both(55, 59)
 
 
+def test_scoop_that_slows_down_before_an_attack_is_no_note():
+    voice = np.concatenate([tone(.1), quiet(.03), tone(1)])
+    curve = track([56.3, 55.8, 55.4, 55.3, 55.6, 56.8, 57.9] + [59] * 60)
+    assert pitches([(0.0, 1.1, 59.0)], pitch=curve, voice=voice) == both(59, 59)
+
+
 def test_a_few_sure_frames_do_not_decide_a_long_note():
     curve = np.full(130, np.nan)
     curve[60:63] = 53
@@ -223,6 +229,63 @@ def test_no_tuning_is_removed_when_pitches_do_not_agree_on_one():
     # Four cancel out, so the last one alone would shift them all by .45.
     spoken = in_a_row((60.1, .48), (63.35, .48), (66.6, .48), (69.85, .48), (72.45, .24))
     assert pitches(spoken) == both(60, 63, 67, 70, 72)
+
+
+IN_G = (67, .48), (69, .48), (71, .48), (72, .48), (74, .48), (76, .48), (78, .48), (79, .48)   # in tune, so no offset
+
+
+def in_g(pitch, **kwargs):   # how a pitch among clear notes of G major is written, in both versions
+    row = in_a_row(*IN_G, (pitch, .48), *IN_G)
+    detailed, simple = pitches(row, **{"key": "G"} | kwargs)
+    assert detailed == simple and len(detailed) == len(row)
+    assert detailed[:8] == detailed[9:] == [midi for midi, _ in IN_G]
+    return detailed[8]
+
+
+def under(label):
+    return {"chords": [Chord(0, 20, label)]}
+
+
+@pytest.mark.parametrize("sung, written", [
+    (69.6, 69), (70.4, 71), (69.7, 69), (70.3, 71),
+    (69.9, 70), (70, 70), (70.15, 70), (72.9, 73),    # clearly outside, so really sung
+    (69.4, 69), (71.45, 71), (71.55, 72),             # between two that fit, the nearer
+])
+def test_pitch_between_two_notes_goes_to_the_one_in_the_key(sung, written):
+    assert in_g(sung) == written
+    assert in_g(sung, key="Em") == written
+
+
+@pytest.mark.parametrize("label, sung, written", [
+    ("B:maj", 74.6, 75), ("B:7", 75.4, 75), ("E:min", 74.6, 74), ("N", 74.6, 74),
+    ("E:maj/3", 67.6, 68), ("B:maj", 69.6, 69),
+])
+def test_notes_of_the_chord_fit_too(label, sung, written):
+    assert in_g(sung, **under(label)) == written
+
+
+def test_the_chord_is_the_one_at_the_middle_of_the_note():
+    start = 8 * .48
+    chords = [Chord(0, start + .1, "G:maj"), Chord(start + .1, start + .5, "B:maj"), Chord(start + .5, 20, "G:maj")]
+    assert in_g(74.6, chords=chords) == 75
+
+
+def test_key_that_does_not_fit_the_singing_changes_nothing():
+    row = in_a_row(*IN_G, (69.4, .48), (70.4, .48), *IN_G)
+    expected = [67, 69, 71, 72, 74, 76, 78, 79]
+    assert pitches(row, key="G") == both(*expected, 69, 71, *expected)
+    assert pitches(row, key="C#") == both(*expected, 69, 70, *expected)
+
+
+def test_tuning_is_taken_off_before_the_key():
+    row = in_a_row(*((midi + .3, seconds) for midi, seconds in (*IN_G, (69.6, .48), *IN_G)))
+    assert pitches(row, key="G")[0][8] == 69
+
+
+def test_pitch_between_the_ones_sung_is_no_pitch():
+    # The tracker drops for a moment, so the median is on the slide between.
+    curve = [59] * 3 + [55.5] * 11 + [57.4, 57.6, 57.8] + [59] * 13
+    assert pitches([(0.0, .48, 59.0)], pitch=track(curve)) == both(59)
 
 
 def test_no_notes():
@@ -303,7 +366,7 @@ def test_short_pauses_are_where_long_singing_is_cut():
 def joined(left, right):   # two phrases that both hear 9 to 11 s
     voice = quiet(20)
     notes = [left, right]
-    simple = transcribe(voice, SR, track([np.nan]), [(0, 11 * SR), (9 * SR, 20 * SR)], notes, notes)[1]
+    simple = transcribe(voice, SR, track([np.nan]), [(0, 11 * SR), (9 * SR, 20 * SR)], notes, notes, "C", [])[1]
     return [(n.start, n.end) for n in simple]
 
 
