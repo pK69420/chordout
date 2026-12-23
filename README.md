@@ -135,11 +135,11 @@ Songs go to `~/Music/chordout`, which is made if it is missing. For another fold
   there light up. Chords are as wide as they last, and higher notes sit higher.
 - **Sound**, one of seven. You can change it while it plays. The recording loads when you first choose it.
   - **Backing track** (no voice), **Original song**, **Voice only** or **No sound**.
-  - **Piano melody**: the notes and chords on piano. **Melody** and **Chords** turn each part on or off, for this sound only.
+  - **Piano melody**: the notes and chords on piano. **Melody** and **Chords** turn each part on or off. They are greyed out for the other sounds.
   - **Backing + melody**: the sung notes on piano over the original backing track.
   - **Voice + chords**: the original voice over the chords on piano.
 - **Volume**: the slider sets it for every sound, and the speaker button or M mutes. The browser remembers the level for
-  the next song, if it allows that. Muting isn't remembered, so a song never opens silent.
+  the next song, if it allows that. Muting and levels under 20% aren't remembered, so a song never opens silent.
 - Drag or scroll the strip sideways to look ahead or back, and click a point to play from there.
   Pause keeps your place. The button beside Play goes back to the start.
 - Under the strip is the whole song. Click a first and a last bar to pick a section, in either order.

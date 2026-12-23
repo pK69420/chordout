@@ -567,6 +567,33 @@ test("the volume is remembered, but no page opens silent", () => {
   assert.equal(level(), 100);
 });
 
+test("a volume turned down to nothing step by step comes back at a level that can be heard", () => {
+  const storage = {};
+  const player = open(song, { storage });
+  for (let value = 60; value >= 0; value -= 5) player.turn(value);    // as the arrow keys do
+  player.key("KeyM");
+  assert.equal(Number(player.byId.volume.value), 20);
+  assert.equal(Number(open(song, { storage }).byId.volume.value), 20);
+});
+
+test("a quiet volume comes back as quiet after muting", () => {
+  const player = open();
+  player.turn(10);
+  player.key("KeyM");
+  player.key("KeyM");
+  assert.equal(Number(player.byId.volume.value), 10);
+});
+
+test("a stored volume out of range is ignored", () => {
+  const storage = {};
+  open(song, { storage }).turn(40);
+  const [key] = Object.keys(storage);
+  for (const [stored, level] of [["-20", 100], ["0", 100], ["2", 100], ["1e9", 100], ["Infinity", 100], ["5", 5], ["100", 100]]) {
+    storage[key] = stored;
+    assert.equal(Number(open(song, { storage }).byId.volume.value), level, stored);
+  }
+});
+
 test("Space plays and pauses right after the volume was used", () => {
   const player = open();
   player.page.fire("pointerdown");
@@ -585,12 +612,13 @@ for (const [sound, parts] of [["backing-melody", ["instrumental", "melody"]], ["
     player.go(1);
     assert.deepEqual(audible(player), []);
     await player.choose("sound", sound);
-    assert.equal(player.byId["piano-parts"].hidden, true);
+    assert.equal(player.byId["piano-parts"].disabled, true);
+    assert.equal(player.byId["piano-parts"].hidden, false);   // the strip would move
     assert.deepEqual(audible(player), parts);
     near(player.shown, .92);
     near(recordings(player)[0].at - .08, recordings(player)[0].offset, 1e-9);
     await player.choose("sound", "piano");
-    assert.equal(player.byId["piano-parts"].hidden, false);
+    assert.equal(player.byId["piano-parts"].disabled, false);
     assert.deepEqual(audible(player), []);
   });
 }

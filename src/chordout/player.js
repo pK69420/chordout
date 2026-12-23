@@ -338,8 +338,11 @@ function mix() {
 }
 
 const VOLUME = "chordout-volume";   // its name in the browser's storage
-let level = 100;                 // the last volume that wasn't silent, for unmuting and the next visit
-try { level = Number(localStorage.getItem(VOLUME)) || 100; } catch { /* storage is off */ }
+let level = 100;                 // the volume to come back to after silence
+try {
+  const kept = Number(localStorage.getItem(VOLUME));
+  if (kept >= 5 && kept <= 100) level = kept;
+} catch { /* storage is off */ }
 
 // Squared, because on a straight scale most of the change would be heard near the bottom of the slider.
 const loudness = () => ($("volume").value / 100) ** 2;
@@ -354,13 +357,18 @@ function setVolume(value) {
   $("mute").title = value ? "Mute (M)" : "Unmute (M)";
 }
 
-/** The slider was let go. Silence isn't kept, so that no page opens without sound. */
+/** The slider was let go. The arrow keys do that at every step down to silence, so the faintest levels aren't kept. */
 function keepVolume() {
-  level = Number($("volume").value) || level;
+  if ($("volume").value < 20) return;
+  level = Number($("volume").value);
   try { localStorage.setItem(VOLUME, level); } catch { /* storage is off */ }
 }
 
-const mute = () => setVolume(Number($("volume").value) ? 0 : level);
+function mute() {
+  const value = Number($("volume").value);
+  level = value || level;
+  setVolume(value ? 0 : level);
+}
 
 /** From base64. `fetch` can't read it for us: the page may not use the network. */
 function bytes(text) {
@@ -379,7 +387,7 @@ async function load(part) {
 let asked = "piano";             // the sound that was chosen last, perhaps still loading
 async function choose(sound) {
   asked = sound;
-  $("piano-parts").hidden = sound !== "piano" || !WRITTEN.length;
+  $("piano-parts").disabled = sound !== "piano";   // hiding them would move the strip
   const missing = Object.keys(MIXES[sound]).filter(part => part in DATA.audio);
   loading = missing.length > 0;
   $("notice").textContent = loading ? "Loading the recording…" : "";

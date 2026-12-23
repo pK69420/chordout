@@ -48,7 +48,10 @@ button, label { cursor: pointer; }
   position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center;
   gap: .5rem 1rem; margin-top: .75rem; padding-block: .6rem; background: var(--page);
 }
-.controls > span { display: inline-flex; gap: .75rem; }
+.controls > span, #piano-parts { display: inline-flex; gap: .75rem; }
+#piano-parts { min-width: 0; margin: 0; padding: 0; border: 0; }
+#piano-parts:disabled { opacity: .45; }
+#piano-parts:disabled label { cursor: default; }
 .controls label { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.5rem; }
 .controls > .volume { align-items: center; gap: .5rem; }
 #volume { width: 6rem; min-width: 0; height: 1.5rem; margin: 0; border-radius: .25rem; cursor: pointer; }
@@ -58,6 +61,8 @@ button, label { cursor: pointer; }
 .choice label:hover { background: var(--picked); }
 .choice label:has(:checked) { background: var(--now); color: var(--on-now); }
 .choice label:has(:focus-visible) { outline: 3px solid var(--now); outline-offset: 2px; }
+/* Over the strip, which would move if this took a row. */
+#notice { position: absolute; top: 100%; right: 0; padding: .3rem var(--side) .3rem .75rem; border-bottom-left-radius: .4rem; background: var(--page); }
 #notice:empty { display: none; }
 
 /* The song moves past the line. Everything in the strip is placed once and only the strip moves. */
