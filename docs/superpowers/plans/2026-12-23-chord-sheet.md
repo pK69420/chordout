@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** `chordout song.mp3` writes a bar-by-bar chord sheet with detailed chords and the sung melody as notes, plus MIDI and separated audio.
+**Goal:** `chordout song.mp3` writes a bar-by-bar chord sheet with detailed chords and the sung melody as notes, MIDI, separated audio, LilyPond sheet music, and a browser player that plays any section on a simple piano sound.
 
-**Architecture:** Three pretrained models (chords, beats, separation) sit behind thin wrappers in `models.py`. Our own pure functions name chords, estimate the key, turn pitch into notes and lay out the sheet. The CLI runs everything, then writes the output folder in one move.
+**Architecture:** Three pretrained models (chords, beats, separation) sit behind thin wrappers in `models.py`. Our own pure functions name chords, estimate the key, turn pitch into notes, lay out the sheet, write the LilyPond script and build the player page. The CLI runs everything, then writes the output folder in one move.
 
-**Tech Stack:** Python 3.12, uv, lv-chordia, beat-this, demucs, librosa, pretty_midi, pytest.
+**Tech Stack:** Python 3.12, uv, lv-chordia, beat-this, demucs, librosa, pretty_midi, pytest, LilyPond 2.26 (Homebrew), plain HTML/JS with Web Audio.
 
 **Spec:** `docs/superpowers/specs/2026-12-23-chord-sheet-design.md`
 
@@ -16,8 +16,9 @@
 - Audio never leaves the Mac. Only models may be downloaded.
 - `lv-chordia` uses the `submission` vocabulary.
 - Automated tests never download or run a model.
-- Never overwrite an existing output folder. Write nothing unless every step succeeds.
-- The play-along UI is the next feature, not part of this plan. `song.json` keeps all times in seconds for it.
+- Never overwrite an existing output folder. Write nothing unless every step succeeds. One exception: if LilyPond fails, keep everything else and warn.
+- The player is one self-contained HTML file that works offline from `file://`, with no JS libraries.
+- Playing along with the original recording is the next feature, not part of this plan. `song.json` keeps all times in seconds for it.
 
 ## Review Focus
 
@@ -36,6 +37,8 @@
 | `src/chordout/sheet.py` | beat snapping, bars, text layout |
 | `src/chordout/melody.py` | pitch to notes, MIDI |
 | `src/chordout/models.py` | the only file that imports the three model packages |
+| `src/chordout/lily.py` | note rounding, LilyPond script, running LilyPond |
+| `src/chordout/player.py`, `player.html` | player data, and the page template with its playback code |
 | `src/chordout/cli.py` | arguments, errors, output folder |
 
 ---
@@ -48,7 +51,7 @@
 - `song.py`: `Chord(start: float, end: float, label: str)`, `Note(start: float, end: float, midi: int)`, `Song(title: str, key: str, flats: bool, tempo: float | None, beats: list[float], downbeats: list[float], chords: list[Chord], notes: list[Note])`
 - `models.py`: `recognise_chords(path: Path) -> list[Chord]`, `find_beats(audio: np.ndarray, sr: int) -> tuple[list[float], list[float]]`, `separate(path: Path) -> tuple[np.ndarray, np.ndarray, int]` returning vocals, instrumental (both channels-first) and sample rate
 
-- [ ] **Step 1:** Commit the spec and plan on `main`, then `git switch -c chord-sheet`.
+- [ ] **Step 1:** The design and plan are already committed on `main`. Run `git switch -c chord-sheet`.
 - [ ] **Step 2:** Create the package with `uv init --package --python 3.12`, script entry `chordout = "chordout.cli:main"`. Run `uv add lv-chordia beat-this demucs librosa pretty_midi soundfile` and `uv add --dev pytest`. Ignore `.venv/`, `songs/`, `*.mp3`, `*.wav`. Expected: dependencies resolve. If they conflict, stop and report the conflict.
 - [ ] **Step 3:** Write the dataclasses and the three wrappers:
   - Chords: `chord_recognition(audio_path=str(path), chord_dict_name="submission")`.
@@ -113,7 +116,7 @@ def test_estimate_key(pitches, expected):
 
 **Interfaces:**
 - Consumes: `Song`, `Chord`, `Note`, `chord_name`, `note_name`
-- Produces: `snap_chords(chords: list[Chord], beats: list[float]) -> dict[int, str]` (beat index to label), `bar_starts(beats: list[float], downbeats: list[float]) -> list[int]`, `render_sheet(song: Song) -> str`
+- Produces: `snap_chords(chords: list[Chord], beats: list[float]) -> dict[int, str]` (beat index to label), `bar_starts(beats: list[float], downbeats: list[float]) -> list[int]`, `Cell(start: float, end: float, chords: str, notes: str)`, `cells(song: Song) -> list[Cell]` (one per bar, or one per chord when there are no bars), `render_sheet(song: Song) -> str` (built from `cells`)
 
 Rules: a bar always opens with the chord in force, even if it began earlier. Notes go in the bar where they start; notes before the first beat go in the first bar and notes after the last beat in the last. Chords before the first beat snap to beat 0. Leave out the Voice line everywhere if the song has no notes.
 
@@ -156,6 +159,10 @@ def test_waltz_with_pickup():
     assert bar_starts(beats, [1.0, 4.0]) == [0, 1, 4]
     sheet = render_sheet(song(beats=beats, downbeats=[1.0, 4.0], chords=[Chord(0, 7, "C:maj")], notes=[]))
     assert "| C | C . . | C . . |" in sheet
+
+def test_cells_cover_whole_bars():
+    assert cells(song())[2] == Cell(8.0, 12.0, "Fmaj7 . G7 .", "A4 C5")
+    assert cells(song())[-1].end == 16.0      # last beat plus the median gap
 
 def test_no_bars_falls_back_to_times():
     sheet = render_sheet(song(beats=[], downbeats=[], tempo=None))
@@ -304,4 +311,158 @@ def test_no_singing_skips_midi_and_says_so(mp3_without_notes, capsys):
 - [ ] **Step 4:** `uv run pytest`. Expected: all PASS.
 - [ ] **Step 5:** Run on one sung and one instrumental song. Listen to both WAVs, play the MIDI against the vocals, and adjust the smoothing window, minimum length or 40 dB limit if notes are clearly wrong. Report the result to the user.
 - [ ] **Step 6:** Commit: `add voice isolation and sung melody`.
-- [ ] **Step 7:** Tell the user the chord sheet is done and that the play-along UI design is next.
+
+### Task 7: LilyPond sheet music
+
+**Files:** Create `src/chordout/lily.py`; Modify `src/chordout/cli.py`, `README.md`; Test `tests/test_lily.py`, `tests/test_cli.py`
+
+**Interfaces:**
+- Consumes: `Song`, `snap_chords`, `bar_starts`
+- Produces: `quantise(notes: list[Note], beats: list[float]) -> list[tuple[int, int, int]]` (start, length, midi; four steps per beat), `chord_token(label: str, duration: str, flats: bool) -> str`, `melody_bars(song: Song) -> list[str]`, `chord_bars(song: Song) -> list[str]`, `to_lilypond(song: Song) -> str`, `engrave(ly: str, folder: Path) -> list[str]` (writes `sheet.ly` and `sheet.pdf` in `folder`, returns SVG page contents, raises `RuntimeError` if LilyPond fails)
+
+- [ ] **Step 1:** Ask the user before running `brew install lilypond`. Then `lilypond --version`. Expected: 2.26 or later.
+- [ ] **Step 2: Write the failing tests**
+
+```python
+BEATS = [float(i) for i in range(8)]
+def song(**changes):
+    base = Song('He said "hi"', "C", False, 60.0, BEATS, [0.0, 4.0],
+        [Chord(0, 4, "A:min9"), Chord(4, 6, "F:maj7"), Chord(6, 8, "G:7")], [Note(3, 5, 60)])
+    return dataclasses.replace(base, **changes)
+
+def test_quantise():
+    assert quantise([Note(0, 1, 64), Note(1.02, 1.49, 65)], BEATS) == [(0, 4, 64), (4, 2, 65)]
+
+def test_quantise_overlap_is_trimmed():
+    assert quantise([Note(0, 1.3, 64), Note(1, 2, 65)], BEATS) == [(0, 4, 64), (4, 4, 65)]
+
+def test_quantise_keeps_very_short_notes():
+    assert quantise([Note(1, 1.05, 64)], BEATS) == [(4, 1, 64)]
+
+@pytest.mark.parametrize("label, flats, expected", [
+    ("C:maj", False, "c4"), ("A:min9", False, "a4:m9"), ("C:maj7", False, "c4:maj7"),
+    ("B:hdim7", False, "b4:m7.5-"), ("G:sus4(b7)", False, "g4:7sus4"),
+    ("A#:maj", True, "bf4"), ("F#:min", False, "fs4:m"), ("C:maj/3", False, "c4/e"),
+    ("C:min/b7", True, "c4:m/bf"), ("N", False, "r4"),
+])
+def test_chord_token(label, flats, expected):
+    assert chord_token(label, "4", flats) == expected
+
+def test_note_is_tied_over_the_bar_line():
+    assert melody_bars(song()) == ["r2. c'4 ~", "c'4 r2."]
+
+def test_chord_bars():
+    assert chord_bars(song()) == ["a1:m9", "f2:maj7 g2:7"]
+
+def test_script():
+    ly = to_lilypond(song())
+    assert r'title = "He said \"hi\""' in ly
+    assert r"\key c \major" in ly and r"\time 4/4" in ly
+
+def test_waltz_with_pickup():
+    ly = to_lilypond(song(beats=BEATS[:7], downbeats=[1.0, 4.0], chords=[Chord(0, 7, "C:maj")], notes=[]))
+    assert r"\time 3/4" in ly and r"\partial 4" in ly
+
+def test_low_voice_clef():
+    assert "treble_8" in to_lilypond(song(notes=[Note(0, 1, 48)]))
+    assert "treble_8" not in to_lilypond(song(notes=[Note(0, 1, 67)]))
+
+@pytest.mark.skipif(not shutil.which("lilypond"), reason="LilyPond not installed")
+def test_lilypond_accepts_every_chord(tmp_path):
+    labels = ["C:" + q for q in """maj min dim aug 7 maj7 min7 dim7 hdim7 9 maj9 min9 11 13 sus2 sus4
+        sus4(b7) maj/2 maj/3 maj/5 maj/b7 min/2 min/b3 min/5 min/b7""".split()] + ["N"]
+    beats = [float(i) for i in range(len(labels) * 4)]
+    chords = [Chord(i * 4, i * 4 + 4, x) for i, x in enumerate(labels)]
+    pages = engrave(to_lilypond(song(beats=beats, downbeats=beats[::4], chords=chords)), tmp_path)
+    assert pages and "<svg" in pages[0]
+    assert (tmp_path / "sheet.pdf").stat().st_size > 0
+```
+
+  In `tests/test_cli.py`, patch `cli.engrave` to return `["<svg/>"]`. Add an autouse fixture that makes `cli.shutil.which` find LilyPond, so these tests pass on a machine without it. Then add:
+
+```python
+def test_missing_lilypond_stops_first(mp3, monkeypatch, capsys):
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    assert main([str(mp3)]) == 1
+    assert "brew install lilypond" in capsys.readouterr().err
+    assert list(mp3.parent.iterdir()) == [mp3]
+
+def test_no_bars_skips_sheet_music(mp3_without_bars, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "engrave", lambda ly, folder: pytest.fail("should not run"))
+    assert main([str(mp3_without_bars)]) == 0
+    assert "No bars found" in capsys.readouterr().out
+
+def test_lilypond_failure_keeps_the_rest(mp3, monkeypatch, capsys):
+    def fail(ly, folder):
+        (folder / "sheet.ly").write_text(ly)
+        raise RuntimeError("bad")
+    monkeypatch.setattr(cli, "engrave", fail)
+    assert main([str(mp3)]) == 0
+    names = {p.name for p in (mp3.parent / "เพลง v1.2").iterdir()}
+    assert {"chords.txt", "sheet.ly"} <= names and "sheet.pdf" not in names
+    assert "sheet music" in capsys.readouterr().err
+```
+
+- [ ] **Step 3:** `uv run pytest`. Expected: the new tests FAIL.
+- [ ] **Step 4:** Implement.
+  - `quantise` interpolates each time onto the beat positions, extended by one median gap past the last beat, and rounds to a quarter beat. Minimum length is 1. When notes overlap, trim the earlier one; when two start together, keep the longer. Clip to the song.
+  - Split each length greedily into 16, 12, 8, 6, 4, 3, 2, 1 steps, written `1 2. 2 4. 4 8. 8 16`; tie the pieces of a note.
+  - Script: `\version "2.26.0"`, `\language "english"`, `tagline = ##f`, `ChordNames` with `chordChanges = ##t` above one `Staff`, and `|` after every bar so LilyPond checks bar lengths. Print `maj7` instead of the triangle symbol. Emit `\time` only when the beat count changes, and `\partial` when the first bar is shorter than the second. With no notes, fill the staff with invisible rests. Use `treble_8` when the median note is below 60.
+  - `engrave` runs `lilypond -dno-point-and-click --loglevel=WARN`, once with `--pdf` and once with `--svg` into a temporary folder. Treat a nonzero exit or any `warning:` about bar checks as failure. SVG pages must come back in page order.
+  - `main` checks in this order: the file exists, the output folder doesn't, LilyPond is installed. Then it runs `analyse`. Skip the sheet music when no bars were found, and say so.
+- [ ] **Step 5:** `uv run pytest`. Expected: all PASS, with the LilyPond test run and not skipped.
+- [ ] **Step 6:** Run on the real song, open `sheet.pdf` and compare it with `chords.txt`. Show it to the user.
+- [ ] **Step 7:** Commit: `add LilyPond sheet music`.
+
+### Task 8: Player with sectional piano playback
+
+**Files:** Create `src/chordout/player.py`, `src/chordout/player.html`; Modify `src/chordout/names.py`, `src/chordout/cli.py`, `README.md`, `CLAUDE.md`; Test `tests/test_player.py`, `tests/test_names.py`, `tests/test_cli.py`
+
+**Interfaces:**
+- Consumes: `Song`, `cells`, `snap_chords`, SVG pages from `engrave`
+- Produces: `chord_pitches(label: str) -> list[int]` in `names.py`, `player_data(song: Song) -> dict`, `player_html(song: Song, svgs: list[str]) -> str`
+
+`player_data` returns `{"title", "key", "tempo", "cells": [{"start", "end", "chords", "notes"}], "events": [{"start", "end", "midi", "part"}]}`, where `part` is `"chords"` or `"melody"`. Chord events use the snapped beat times, so a section never opens with the tail of the previous chord.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+@pytest.mark.parametrize("label, expected", [
+    ("C:maj", [36, 48, 52, 55]), ("A:min9", [45, 57, 60, 64, 67, 71]),
+    ("C:maj7", [36, 48, 52, 55, 59]), ("C:maj/3", [40, 48, 52, 55]),
+    ("G:sus4(b7)", [43, 55, 60, 62, 65]), ("C:13", [36, 48, 52, 55, 58, 62, 69]), ("N", []),
+])
+def test_chord_pitches(label, expected):       # bass in 36-47, root in 48-59
+    assert chord_pitches(label) == expected
+
+def small(title="Song"):
+    return Song(title, "C", False, 60.0, [0., 1., 2., 3.], [0., 2.],
+                [Chord(0, 1.9, "C:maj"), Chord(1.9, 4, "G:7")], [Note(.5, 1, 64)])
+
+def test_events_use_beat_times():
+    events = player_data(small())["events"]
+    assert {(e["start"], e["end"]) for e in events if e["part"] == "chords"} == {(0., 2.), (2., 4.)}
+    assert [e for e in events if e["part"] == "melody"] == [{"start": .5, "end": 1, "midi": 64, "part": "melody"}]
+
+def test_page_is_safe_and_offline():
+    page = player_html(small("</script><b>x"), ["<svg/>"])
+    assert "</script><b>x" not in page
+    assert not re.search(r"""(src|href)=["']https?:""", page)
+```
+
+  In `tests/test_cli.py`, patch `cli.webbrowser.open`, add `sheet.ly`, `sheet.pdf` (written by the patched `engrave`) and `player.html` to the expected files, and assert that the browser opened the finished `player.html`.
+
+- [ ] **Step 2:** `uv run pytest`. Expected: the new tests FAIL.
+- [ ] **Step 3:** Implement the Python side. Embed the data as JSON with `<` written as `\u003c`, and HTML-escape the title. Embed SVG pages as `data:` images with alt text. Without SVGs, leave that area out. Make sure `player.html` ships in the built package.
+- [ ] **Step 4:** Implement the page, following the sketch in the spec.
+  - Bars are real `<button>`s, so the keyboard works. First click sets the start, second the end (in either order), a third starts over. `aria-pressed` marks the section and a text label names it. "Whole song" clears it.
+  - Play covers the section or the whole song. Melody notes play if they start inside it; chords play if they overlap it. Both are cut at its end.
+  - Schedule on the `AudioContext` clock: a 100 ms timer queues events for the next 1.5 s, so long songs and background tabs stay in time. Loop starts the section again without a gap.
+  - Melody and Chords each have their own gain, so muting works while playing. Stop silences everything at once.
+  - The tone is a few decaying sine harmonics with a fast attack and short release. Put a compressor on the output so chords don't distort.
+  - Highlight the current bar and keep it in view. Follow light and dark mode.
+- [ ] **Step 5:** `uv run pytest`. Expected: all PASS.
+- [ ] **Step 6:** Check in a real browser with the real song: whole song, a two-bar section, a reversed pick, loop, mute during playback, stop, keyboard only, and a narrow window. Expected: no console errors, and playback starts and stops at the section's edges. Ask the user to listen, since a tool can't judge the sound.
+- [ ] **Step 7:** Update `CLAUDE.md`: change the status, and remove "not yet verified" from the commands that have been run.
+- [ ] **Step 8:** Commit: `add player with sectional piano playback`.
+- [ ] **Step 9:** Tell the user the first build is done and that the play-along design is next.

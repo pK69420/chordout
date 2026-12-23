@@ -1,10 +1,10 @@
-# chordout: MP3 to chord sheet
+# chordout: MP3 to chord sheet, sheet music and player
 
-Status: approved 2026-12-23. Items marked **(call)** were chosen by Claude, not stated by the user.
+Status: first version approved 2026-12-23. Revised at the user's request to add LilyPond sheet music and an app with sectional piano playback; revision approved 2026-12-23. Items marked **(call)** were chosen by Claude, not stated by the user.
 
 ## Intent
 
-Turn an MP3 into a readable chord sheet with detailed chords (Cmaj7, Am9), and the sung melody as a second line of notes.
+Turn an MP3 into a readable chord sheet with detailed chords (Cmaj7, Am9), and the sung melody as a second line of notes. Print it as sheet music, and let the user hear any section of it on a simple instrument.
 
 Working assumption, offered to the user and not corrected: it is for learning and playing songs without working them out by ear.
 
@@ -12,11 +12,15 @@ Working assumption, offered to the user and not corrected: it is for learning an
 
 1. MP3 in, chord sheet out, laid out in bars.
 2. The voice isolated, and its melody written as notes on the sheet and as a MIDI file.
+3. Sheet music made with a LilyPond script: the sung melody on a staff with chord names above it.
+4. An app where the user picks a section of the song and hears it on a simple instrument such as piano.
 
 ## Non-goals for this version
 
-- Play-along screen: committed as the next feature, see "Next: the UI".
-- Sheet music, live transcription, sorting notes by instrument.
+- Playing along with the original recording: the next feature, see "Next: play-along".
+- Live transcription, sorting notes by instrument, sheet music for anything but the sung melody and chords.
+- Finding verses and choruses automatically. A section is any run of bars the user picks **(call)**.
+- Loading an MP3 from inside the app. The command does the conversion and the app opens the result **(call)**.
 - Lyrics, harmonies or backing vocals as separate lines, training our own models.
 
 ## Anti-goals
@@ -36,7 +40,9 @@ Creates a folder `My Song/` beside the MP3 **(call)**:
 | `chords.txt` | the chord sheet |
 | `melody.mid` | the sung melody |
 | `vocals.wav`, `instrumental.wav` | the isolated voice, and everything else |
-| `song.json` | the same results as data, for the later play-along screen |
+| `sheet.ly`, `sheet.pdf` | the LilyPond script, which can be corrected by hand, and the printed sheet music |
+| `player.html` | the app; it opens in the browser when the command finishes |
+| `song.json` | the same results as data, for later features |
 
 `chords.txt`, four bars per row:
 
@@ -48,7 +54,22 @@ Creates a folder `My Song/` beside the MP3 **(call)**:
 
 Each dot is a beat on which the chord continues. The voice line lists each bar's notes in order; exact timing is in the MIDI file. Columns widen to fit.
 
+`player.html`:
+
+    My Song      Key: C (estimated)   Tempo: 92
+    [> Play]  [x] Loop   [x] Melody   [x] Chords     Bars 2-3
+
+    | Am9        |#Cmaj7      #|#Fmaj7 G7    #| C          |
+    | E4 G4 A4   |#B4 G4      #|#A4 C5       #| B4         |
+                   click a first and a last bar to pick a section
+
+    (sheet music below)
+
+With nothing picked, Play covers the whole song. The bar being played is highlighted.
+
 ## Approaches considered
+
+### Naming the chords
 
 | | Trade-off |
 |---|---|
@@ -58,11 +79,25 @@ Each dot is a beat on which the chord continues. The voice line lists each bar's
 
 The user was open to 2 or 3 and left the choice to Claude, also suggesting a vocal-to-MIDI and ACR (automatic chord recognition) pipeline. The choice is 2, plus our own vocal-to-MIDI step. Approach 3 can be added later without changing the rest.
 
+### The app
+
+| | Trade-off |
+|---|---|
+| **1. One self-contained web page per song (chosen, call)** | Works offline by double-clicking; nothing to install or keep running. Conversion stays in the command |
+| 2. Local web app with a server | Could load MP3s in the browser, but needs a running server, progress and job handling |
+| 3. Native Mac app | Feels most like an app; by far the most work |
+
+### The piano sound
+
+Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no downloads. Recorded piano samples would sound more real, but add large files. They can replace the tone later.
+
 ## How it works
 
     MP3 -> chord model (full mix) ------> chords --+
         -> beat model ------------------> bars ----+-> sheet, JSON
         -> separation -> voice -> pitch -> notes --+-> MIDI
+                                                   +-> LilyPond script -> PDF
+                                                   +-> player page
 
 **Technology (call):** Python 3.12, managed with `uv`, on the user's Apple Silicon Mac.
 
@@ -76,6 +111,13 @@ The user was open to 2 or 3 and left the choice to Claude, also suggesting a voc
    - Repeated notes sung on one pitch without a gap will merge into one. Accept this and state it as a known limit.
 5. **Key:** correlate the song's average chroma with major and minor key profiles. Used for the header and to choose sharps or flats (Bb rather than A#).
 6. **Layout (our code):** snap chord changes to the nearest beat. If two land on one beat, keep the one lasting longer. Translate labels such as `A:min9` to `Am9`, and slash degrees such as `C:maj/3` to `C/E`. No chord prints as `N.C.`.
+7. **Sheet music:** LilyPond 2.26, installed with `brew install lilypond`. (The PyPI package is an old Intel-only build.)
+   - Our code writes the script and LilyPond draws it.
+   - Note timings are rounded to the nearest quarter of a beat (a sixteenth note), with ties across bar lines.
+   - Each bar's time signature comes from its detected beat count. A short first bar is a pickup.
+   - Low voices use the treble clef that sounds an octave down.
+   - Known limits: triplets and swing come out as the nearest sixteenths, and 6/8 songs may be written in another time signature.
+8. **Player:** one HTML page holding the song data, the drawn sheet music and the playback code. Chords play as block chords with a bass note, the melody as single notes. It never uses the network.
 
 ## When things go wrong
 
@@ -83,25 +125,29 @@ The user was open to 2 or 3 and left the choice to Claude, also suggesting a voc
 - Output folder already exists: stop and say so, since the user may have corrected the sheet by hand.
 - A failure part-way: write results only after every step succeeds.
 - No singing found: leave out the Voice line and the MIDI file, and say so.
-- No usable bars found: lay chords out by timestamp instead, and say so.
+- No usable bars found: lay chords out by timestamp instead, and say so. Skip the sheet music; the player's sections are then chords instead of bars.
+- LilyPond not installed: stop before the slow steps and give the install command.
+- LilyPond fails on a song: the one exception to all-or-nothing. Keep every other file and `sheet.ly`, and say the PDF is missing.
 
 ## Checking it
 
 - **First task, before building the rest:** install the three tools together and run each on one real song. None has been run yet, and this is the biggest technical unknown. Report run time.
-- **Automated tests** for our own logic: chord-name translation, beat snapping, note splitting (from synthetic tones of known pitch) and sheet layout. No model downloads in these tests.
+- **Automated tests** for our own logic: chord-name translation, beat snapping, note splitting (from synthetic tones of known pitch), sheet layout, note rounding, the LilyPond script, chord pitches and the player's data. No model downloads in these tests.
 - **Accuracy check:** about three songs whose chords the user knows, compared bar by bar, with root, chord type and bar position scored separately. The user judges whether it is good enough to use.
+- **Sheet music:** LilyPond draws every chord type and a test song without warnings.
+- **Player:** checked in a real browser: pick a section, play, loop, mute each part, stop.
 
 ## Order of work
 
 1. Tools run together on one song.
 2. Chord sheet without the Voice line. Usable on its own; accuracy check happens here.
 3. Separation, vocal notes, MIDI and the Voice line.
+4. LilyPond sheet music.
+5. The player.
 
-## Next: the UI
+## Next: play-along
 
-The user asked that this not be forgotten. Once the chord sheet works, the next feature is a play-along screen in the spirit of Simply Piano and guitar chord apps: the song plays while the chords and sung notes move with it, and the voice or the band can be muted. It gets its own design and look-and-feel discussion before it is built.
-
-This version prepares for it by saving `song.json` (chords, notes, beats and bars, all with times in seconds) and the two separated audio files.
+The next feature grows the player into a play-along screen in the spirit of Simply Piano and guitar chord apps: the original recording plays while the chords and sung notes move with it, and the voice or the band can be muted. It gets its own design first. `song.json` and the two separated audio files already hold what it needs.
 
 ## Left to the builder
 
