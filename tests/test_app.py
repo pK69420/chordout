@@ -39,6 +39,9 @@ if what == "fail":
 if what == "crash":
     print("chordout: only a warning", file=sys.stderr, flush=True)
     raise ValueError("out of luck")
+if what == "no sheet music":       # as cli.py says it
+    for name in ("sheet", "sheet-detailed"):
+        print(f"chordout: no sheet music {name}.pdf, LilyPond failed: sheet.ly:3: error\n  a second line", file=sys.stderr)
 if what in ("orphan", "holder"):
     output = subprocess.DEVNULL if what == "orphan" else None
     print("Holding", flush=True)
@@ -217,6 +220,17 @@ def test_the_commands_own_error_is_shown(client):
     assert client.jobs == []
 
 
+def test_a_finished_song_says_that_its_sheet_music_is_missing(client, capfd):
+    client.add("a.mp3", "no sheet music")
+    job = wait_for(lambda: [job for job in client.jobs if job["state"] == "failed"])[0]
+    assert job["error"] == ("The song is finished, but LilyPond could not make its sheet.pdf and sheet-detailed.pdf "
+                            "(more in Terminal).")
+    assert "a second line" in capfd.readouterr().err
+    assert client.songs == ["a"] and client.files() == ["a", "a.mp3", "library.html"]
+    assert client.ask("DELETE", f"/jobs/{job['id']}")[0] == 204
+    assert client.jobs == [] and client.songs == ["a"]
+
+
 def test_a_crash_shows_its_last_line_and_the_details_in_terminal(client, capfd):
     client.add("a.mp3", "crash")
     job = wait_for(lambda: [job for job in client.jobs if job["state"] == "failed"])[0]
@@ -308,7 +322,9 @@ def write_when(monkeypatch, client, owner, name):
 def test_an_audio_file_that_appeared_meanwhile_stays_and_so_does_the_song(client, monkeypatch, capfd):
     write_when(monkeypatch, client, os, "link")
     client.add("long.mp3")
-    wait_for(lambda: not client.jobs)
+    job = wait_for(lambda: [job for job in client.jobs if job["state"] == "failed"])[0]
+    assert job["error"] == ("The song is finished, but its audio file could not be put in the songs folder "
+                            "(File exists).")
     assert client.songs == ["long"] and client.files() == ["library.html", "long", "long.mp3"]
     assert (client.folder / "long.mp3").read_text() == "mine"
     assert "long.mp3" in capfd.readouterr().err

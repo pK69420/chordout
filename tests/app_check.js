@@ -204,17 +204,31 @@ test("songs lead to their players and show their facts", async () => {
 });
 
 test("a search stays, also for a song that joins, and after coming back", async () => {
-  const stored = {}, songs = [song("Cinderella"), song("Canon")];
-  const page = await open({ songs, stored, jobs: [job("1", "Perfect.mp3")] });
-  page.$("search").value = "cinder";
+  const stored = {}, songs = [song("Blue Kettle"), song("Green Hat")];
+  const page = await open({ songs, stored, jobs: [job("1", "Red Door.mp3")] });
+  page.$("search").value = "blue";
   page.$("search").fire("input");
-  await page.poll({ jobs: [], songs: [song("Perfect"), ...songs] });
-  assert.deepEqual(page.names("songs"), ["Cinderella"]);
+  await page.poll({ jobs: [], songs: [song("Red Door"), ...songs] });
+  assert.deepEqual(page.names("songs"), ["Blue Kettle"]);
   assert.equal(page.$("count").textContent, "1 of 3 songs");
-  assert.equal(page.$("message").textContent, "Perfect is ready.");
+  assert.equal(page.$("message").textContent, "Red Door is ready.");
   const back = await open({ songs, stored });
-  assert.equal(back.$("search").value, "cinder");
-  assert.deepEqual(back.names("songs"), ["Cinderella"]);
+  assert.equal(back.$("search").value, "blue");
+  assert.deepEqual(back.names("songs"), ["Blue Kettle"]);
+});
+
+test("a finished song that lacks something is in the list, and says so until it is dismissed", async () => {
+  const stored = {}, songs = [song("New")];
+  const lacking = [job("1", "New.mp3", "failed", { error: "The song is finished, but LilyPond could not make its sheet.pdf." })];
+  const page = await open({ stored, jobs: [job("1", "New.mp3")] });
+  await page.poll({ jobs: lacking, songs });
+  await page.poll();
+  assert.deepEqual([page.names("songs"), page.names("jobs")], [["New"], ["New.mp3"]]);
+  assert.equal(page.$("message").textContent, "New is ready.");
+  const later = await open({ stored, songs, run: "2nd" });      // the app was started again
+  assert.deepEqual([later.names("songs"), later.reasons()], [["New"], [lacking[0].error]]);
+  await later.press("New.mp3", "Dismiss");
+  assert.deepEqual([later.names("songs"), later.names("jobs")], [["New"], []]);
 });
 
 test("an empty library says what to do, and has nothing to search", async () => {

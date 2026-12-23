@@ -142,14 +142,14 @@ def test_search():
     script = library_html([("x", "X", [])]).split("<script>")[1].split("</script>")[0]
     check = """
     const assert = require("node:assert/strict");
-    const rows = ["Tattoo Color - Cinderella", "น้ำตา", "Café"].map(title => ({ querySelector: () => ({ textContent: title }) }));
+    const rows = ["Paper Boats - Blue Kettle", "น้ำตา", "Café"].map(title => ({ querySelector: () => ({ textContent: title }) }));
     const search = { value: "", addEventListener(type, run) { this.run = run; } }, count = {};
     const document = { getElementById: id => ({ search, count })[id], querySelectorAll: () => rows };
     const addEventListener = () => {};
     {""" + script + """}
     const found = text => (search.value = text, search.run(), rows.map(row => row.hidden ? 0 : 1).join(""));
     assert.equal(found(""), "111"); assert.equal(count.textContent, "3 songs");
-    assert.equal(found(" CINDER "), "100"); assert.equal(count.textContent, "1 of 3 songs");
+    assert.equal(found(" KETTLE "), "100"); assert.equal(count.textContent, "1 of 3 songs");
     assert.equal(found("น้ำ"), "010");
     assert.equal(found("cafe\\u0301"), "001");
     assert.equal(found("zzz"), "000"); assert.equal(count.textContent, "No song has that in its title");

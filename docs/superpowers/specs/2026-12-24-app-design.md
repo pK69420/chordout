@@ -43,12 +43,12 @@ The browser opens the app; Ctrl-C in Terminal stops it.
     Another Song        Waiting, next in line                  [Cancel]
     New Song            Recognising chords...  0:24            [Cancel]
     -----------------------------------------------------------------
-    cinderella          Singing and chords   Key: E minor   3:16
-    canon-in-d          Piano, two hands     Key: D         ...
+    blue-kettle         Singing and chords   Key: E minor   3:16
+    green-hat           Piano, two hands     Key: D         ...
 
 - Several files can be added at once; they wait in line and run one at a time.
 - The running song is at the bottom of the line, next to the finished ones, so that it takes its place among them and nothing moves under the pointer.
-- What was refused, failed or cut off by a stop stays on the page with its name and the reason until it is dismissed, also after a new start or a visit to the player.
+- What was refused, failed or cut off by a stop stays on the page with its name and the reason until it is dismissed, also after a new start or a visit to the player. A finished song without its sheet music or audio file has such a line too.
 - A finished song joins the top of the list without a reload. It doesn't open by itself **(call)**: the user may be playing another one.
 - A song whose name is taken is refused with a clear line, never overwritten **(call)**.
 - Reloading or closing the page changes nothing: the conversion runs in the command. Stopping the command stops the conversion and leaves no half-made song.

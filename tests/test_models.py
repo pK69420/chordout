@@ -234,6 +234,40 @@ def test_first_run_without_the_model_says_what_to_do(tmp_path, monkeypatch, mode
     assert ("internet" in str(error.value)) == ("internet" in message)
 
 
+@pytest.mark.parametrize("model, line, files", [
+    ("voice", "Downloading the voice model from huggingface.co (84 MB, only once)...\n", [
+        "huggingface/models--adefossez--HTDemucs/snapshots/abc/955717e8.safetensors",
+        "torch/hub/checkpoints/955717e8-8726e21a.th"]),
+    ("beat", "Downloading the beat model from cloud.cp.jku.at (81 MB, only once)...\n", [
+        "torch/hub/checkpoints/beat_this-final0.ckpt"]),
+])
+def test_a_model_is_announced_only_if_it_is_downloaded(tmp_path, monkeypatch, capsys, model, line, files):
+    def fail(*args, **options):
+        raise OSError("no route to host")
+
+    def said():
+        with pytest.raises(models.ModelError):
+            models.separate(tmp_path / "a.wav") if model == "voice" else models.find_beats(np.zeros(100), 44100)
+        return capsys.readouterr().out
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TORCH_HOME", str(tmp_path / "torch"))
+    monkeypatch.setattr("huggingface_hub.constants.HF_HUB_CACHE", str(tmp_path / "huggingface"))
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", fail)
+    monkeypatch.setattr("torch.hub.load_state_dict_from_url", fail)
+    refs = tmp_path / "huggingface/models--adefossez--HTDemucs/refs"
+    refs.mkdir(parents=True)
+    (refs / "main").write_text("abc")
+    assert said() == line
+    for name in files:
+        file = tmp_path / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.touch()
+        assert said() == ""
+        file.unlink()
+    assert said() == line
+
+
 def test_missing_ffmpeg_is_not_mentioned():     # only WAV files reach pydub, so it is not needed
     script = """
 import sys

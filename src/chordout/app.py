@@ -56,7 +56,7 @@ class Job:
     id: str
     name: str
     work: Path                  # its hidden folder
-    state: str = "adding"       # then "waiting", "running" and perhaps "failed"
+    state: str = "adding"       # then "waiting", "running" and perhaps "failed", also if only a part of the song did
     step: str = ""
     error: str = ""
     started: float | None = None
@@ -293,7 +293,7 @@ class App:
             return job
 
     def _convert(self, job: Job) -> str:
-        """Run the command and move its results into place. Returns what went wrong."""
+        """Run the command and move its results into place. Returns what went wrong or is missing."""
         # Its temporary files go in the working folder too, so none are left if it has to be killed.
         environment = os.environ | {"BROWSER": "true", "TMPDIR": str(job.work / "tmp")}
         with self.changed:
@@ -313,10 +313,14 @@ class App:
             return ""
         told = [line for line in lines if line.startswith("chordout: ")]
         if process.returncode == 0:
-            for line in told:       # such as sheet music that failed
-                _log(self._short(job, line))
-            self._publish(job)
-            return ""
+            if told:
+                _log(self._short(job, "\n".join(lines)))
+            missing = []
+            if sheets := re.findall(r"^chordout: no sheet music (\S+), LilyPond failed", "\n".join(told), re.MULTILINE):
+                missing.append(f"LilyPond could not make its {' and '.join(sheets)} (more in Terminal).")
+            if problem := self._publish(job):
+                missing.append(f"its audio file could not be put in the songs folder ({problem}).")
+            return f"The song is finished, but {' Also, '.join(missing)}" if missing else ""
         _log("\n".join(lines))
         if process.returncode == 1 and told and not any(line.startswith("Traceback ") for line in lines):
             return self._short(job, told[-1].removeprefix("chordout: "))
@@ -339,11 +343,12 @@ class App:
                 os.killpg(process.pid, signal.SIGKILL)      # children it left behind
             return True
 
-    def _publish(self, job: Job) -> None:
+    def _publish(self, job: Job) -> str:
+        """Returns why the audio file is not beside the song."""
         result = job.audio.with_suffix("")
         with self.changed:
             if job.cancelled:
-                return
+                return ""
             target = self.folder / result.name
             target.mkdir()              # fails if it exists
             try:
@@ -352,11 +357,14 @@ class App:
                 with suppress(OSError):
                     target.rmdir()
                 raise
+        problem = ""
         try:        # second, because the song is whole without it
             _put_beside(job.audio, self.folder / job.name)
         except OSError as error:
-            _log(f"chordout: {job.name} is not in the songs folder with its song: {error.strerror}")
+            problem = error.strerror or str(error)
+            _log(f"chordout: {job.name} is not in the songs folder with its song: {problem}")
         self.update_library()
+        return problem
 
     def update_library(self) -> None:
         try:

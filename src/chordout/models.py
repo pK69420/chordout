@@ -41,6 +41,10 @@ def _not_downloaded(model: str, error: Exception) -> ModelError:
                       "so connect to the internet and run chordout again")
 
 
+def _say_download(model: str, source: str, megabytes: int) -> None:
+    print(f"Downloading the {model} model from {source} ({megabytes} MB, only once)...", flush=True)
+
+
 def recognise_chords(path: Path) -> list[Chord]:
     # pydub, which lv-chordia imports, has invalid escapes that Python reports on first import.
     warnings.filterwarnings("ignore", category=SyntaxWarning, module=".*pydub")
@@ -63,7 +67,10 @@ def recognise_chords(path: Path) -> list[Chord]:
 def find_beats(audio: np.ndarray, sr: int) -> tuple[list[float], list[float]]:
     """Beats and downbeats of mono audio."""
     from beat_this.inference import Audio2Beats
+    from torch.hub import get_dir
 
+    if not Path(get_dir(), "checkpoints", "beat_this-final0.ckpt").exists():
+        _say_download("beat", "cloud.cp.jku.at", 81)
     try:
         find = Audio2Beats("final0", device="cpu", dbn=False)
     except ValueError as error:  # beat-this puts this in place of the real problem
@@ -80,9 +87,14 @@ def separate(path: Path) -> tuple[np.ndarray, np.ndarray, int]:
     import torch
     from demucs.api import Separator
     from demucs.audio import convert_audio
+    from huggingface_hub import try_to_load_from_cache
 
     # Advice to sign in, which downloading the model doesn't need, and two lines per retry without internet.
     logging.getLogger("huggingface_hub.utils._http").setLevel(logging.ERROR)
+    # Its second source, used when the first can't be reached, keeps it in another place.
+    if not (try_to_load_from_cache("adefossez/HTDemucs", "955717e8.safetensors")
+            or Path(torch.hub.get_dir(), "checkpoints", "955717e8-8726e21a.th").exists()):
+        _say_download("voice", "huggingface.co", 84)
     device = "mps" if torch.backends.mps.is_available() else "cpu"
     try:
         separator = Separator("htdemucs", device=device)
@@ -149,7 +161,7 @@ def _game_folder() -> Path:
     folder = cache / GAME
     if folder.is_dir():
         return folder
-    print("Downloading the note model from github.com (180 MB, only once)...", flush=True)
+    _say_download("note", "github.com", 180)
     try:
         with urllib.request.urlopen(GAME_URL, timeout=30) as response:
             archive = response.read()

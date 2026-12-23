@@ -13,13 +13,17 @@ It runs on Apple Silicon Macs. Your audio stays on the Mac. See [Downloads](#dow
 You need [uv](https://docs.astral.sh/uv/) and [Homebrew](https://brew.sh/).
 
     brew install lilypond
+    cd path/to/chordout
     uv sync
+
+`path/to/chordout` is the folder with this README. The commands on this page work only from there, so every new Terminal
+window needs that `cd` first.
 
 ### Downloads
 
 Installing takes 1.3 GB for the Python packages in `.venv`, from pypi.org, and up to 0.7 GB for LilyPond with
 everything it needs. The chord, pitch and piano models are in those packages. The others are downloaded once, when
-first needed:
+first needed, and the step shown says so:
 
 | Model | Size | From | Kept in |
 |---|---|---|---|
@@ -34,7 +38,8 @@ under hf.co and githubusercontent.com.)
 
 ## Use
 
-    uv run chordout "My Song.mp3"
+    cd path/to/chordout
+    uv run chordout "path/to/My Song.mp3"
 
 A song of about 3 minutes takes about a minute and a half on an M4 Mac, and about 6 GB of memory. When the Mac is
 busy it can take 4 minutes. A piano piece of 4 minutes takes about a minute.
@@ -107,6 +112,7 @@ After you move, rename or delete song folders, make the list again. This convert
 
 ### The app
 
+    cd path/to/chordout
     uv run chordout --app
 
 This opens a page in your browser. Drop songs anywhere on it, or choose them with the button; several at once is fine.
@@ -123,6 +129,8 @@ Songs go to `~/Music/chordout`, which is made if it is missing. For another fold
 - The next song to be finished is the lowest in the line, just above the finished ones.
 - What can't be added, such as a folder or a file that isn't audio, says why beside its name until you dismiss it. It is
   still there when you come back from a song, as long as you use the same browser tab.
+- If a song is finished but its sheet music could not be made, or its audio file could not be put beside it, a line above
+  the finished songs says so until you dismiss it.
 - To stop the app, press Ctrl-C in its Terminal window, or close that window. This stops the conversion too, usually at
   once and after 10 seconds at most. Nothing half-made is left. An open page keeps the names of the
   songs that were not finished, so you know what to add again.
