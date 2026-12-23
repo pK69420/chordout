@@ -660,3 +660,8 @@ $("help").textContent = CELLS.length
 showPlaying();
 showSection();
 new ResizeObserver(() => { if ($("view").clientWidth !== width) layOut(); }).observe($("view"));
+
+// The library is beside the song's folder, which has the song's name unless it was renamed. The library's own
+// links say #library. A page moved out of its folder has no library to go back to.
+const folder = decodeURIComponent(location.pathname).split("/").at(-2);
+$("all-songs").hidden = location.hash !== "#library" && folder?.normalize() !== DATA.simple.title.normalize();

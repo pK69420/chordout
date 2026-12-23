@@ -24,7 +24,8 @@ You need [uv](https://docs.astral.sh/uv/) and [Homebrew](https://brew.sh/).
 A song of about 3 minutes takes about a minute and a half on an M4 Mac, and up to 6 GB of memory. When the Mac is
 busy it can take 4 minutes. A piano piece of 4 minutes takes about a minute.
 
-This creates a folder `My Song/` beside the MP3 and opens its `player.html` in your browser:
+This creates a folder `My Song/` beside the MP3 and opens its `player.html` in your browser.
+It also lists the song in `library.html`, beside the MP3: see [All songs](#all-songs).
 
 | File | Contents |
 |---|---|
@@ -50,6 +51,25 @@ same step, they share it as 32nds; none is dropped or merged. A note also stays 
 a little into the next chord is cut there, and one that starts slightly early starts with the chord. A note that
 really carries on through the change stays whole. The sheets, the MIDI files, the strip and the piano sound all
 use these notes. If no bars are found, notes keep the times as sung.
+
+### All songs
+
+`library.html` lists every finished song in its folder, newest first, with its key, tempo and length, and whether it is
+**Singing and chords**, **Piano, two hands** or **Chords only**. Keep your MP3s in one folder and bookmark this page:
+it is the place to start from. Type in the search box to find a title, and click a song to open its player.
+**All songs**, above the title in the player, leads back. It works offline.
+
+After you move, rename or delete song folders, make the list again. This converts nothing:
+
+    uv run chordout --library "path/to/folder"
+
+- Every finished conversion updates the page. Reload it if it was open.
+- The page shows the title from `song.json`, so a renamed folder keeps the song's title.
+- A folder whose `song.json` can't be read is left out, with a message.
+- If the folder has a `library.html` that chordout didn't make, it stays as it is, and you get a message.
+- Players made before this feature work from the list but have no **All songs** link. Neither does a player moved out of
+  its song folder. If you move a whole song folder away, its link leads nowhere until you list the songs in the new
+  place. In a renamed folder, the link is there only if you come from the list.
 
 ### The player
 

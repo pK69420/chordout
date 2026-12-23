@@ -521,3 +521,57 @@ def test_a_sung_song_has_no_hands(mp3):
     main([str(mp3)])
     data = json.loads((mp3.parent / "เพลง v1.2" / "song.json").read_text(encoding="utf-8"))
     assert "right" not in data and "left" not in data
+
+
+def test_the_library_lists_the_new_song(mp3, capsys, opened):
+    assert main([str(mp3)]) == 0
+    library = mp3.parent / "library.html"
+    assert "<h2>เพลง v1.2</h2>" in library.read_text(encoding="utf-8")
+    assert f"All songs: {library}" in capsys.readouterr().out
+    assert opened == [(mp3.parent / "เพลง v1.2" / "player.html").resolve().as_uri()]
+
+
+@pytest.mark.parametrize("foreign", [True, False])
+def test_library_failure_keeps_the_finished_song(mp3, monkeypatch, capsys, opened, foreign):
+    if foreign:
+        (mp3.parent / "library.html").write_text("my books")
+    else:
+        monkeypatch.setattr(cli, "write_library", lambda folder: (_ for _ in ()).throw(OSError("disk full")))
+    assert main([str(mp3)]) == 0
+    assert (mp3.parent / "เพลง v1.2" / "song.json").is_file() and len(opened) == 1
+    out, err = capsys.readouterr()
+    assert "library" in err and len(err.splitlines()) == 1 and "All songs" not in out
+    if foreign:
+        assert (mp3.parent / "library.html").read_text() == "my books"
+
+
+def test_rebuilding_the_library_converts_and_opens_nothing(mp3, monkeypatch, capsys, opened):
+    main([str(mp3)])
+    opened.clear()
+    (mp3.parent / "เพลง v1.2").rename(mp3.parent / "moved #1")
+    (mp3.parent / "broken").mkdir()
+    for name in ("song.json", "player.html"):
+        (mp3.parent / "broken" / name).write_text("{")
+    monkeypatch.setattr(cli, "analyse", lambda path: pytest.fail("should not run"))
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    capsys.readouterr()
+    assert main(["--library", str(mp3.parent)]) == 0
+    assert 'href="moved%20%231/player.html#library"' in (mp3.parent / "library.html").read_text(encoding="utf-8")
+    out, err = capsys.readouterr()
+    assert str(mp3.parent / "library.html") in out
+    assert "broken" in err and len(err.splitlines()) == 1
+    assert not opened
+
+
+def test_library_that_can_not_be_written_is_one_clear_line(tmp_path, capsys):
+    assert main(["--library", str(tmp_path / "no")]) == 1
+    (tmp_path / "library.html").write_text("my books")
+    assert main(["--library", str(tmp_path)]) == 1
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 2 and "not a folder" in err[0] and "not made by chordout" in err[1]
+
+
+@pytest.mark.parametrize("arguments", [[], ["song.mp3", "--library", "."]])
+def test_either_a_song_or_a_library(arguments):
+    with pytest.raises(SystemExit):
+        main(arguments)

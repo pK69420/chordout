@@ -1,0 +1,100 @@
+"""The library: one web page that lists the finished songs in a folder and links to their players."""
+
+import json
+import tempfile
+from html import escape
+from pathlib import Path
+from urllib.parse import quote
+
+from chordout.player import fill_page
+from chordout.sheet import clock
+
+MARKER = '<meta name="generator" content="chordout library">'
+
+EMPTY = """<header><h1>All songs</h1></header>
+<main>
+  <p>No songs yet. To add one, put its MP3 in the same folder as this page, then run this in Terminal,
+  in the chordout project folder:</p>
+  <p><code>uv run chordout "path/to/My Song.mp3"</code></p>
+  <p>When it is done, reload this page.</p>
+</main>"""
+
+LIST = """<header>
+  <div>
+    <h1>All songs</h1>
+    <p id="count" role="status"></p>
+  </div>
+  <input type="search" id="search" placeholder="Search titles" aria-label="Search titles">
+</header>
+<main>
+  <ul>
+%s
+  </ul>
+</main>
+<script>
+const rows = [...document.querySelectorAll("li")];
+const search = document.getElementById("search");
+const plain = text => text.normalize("NFKC").toLowerCase().trim();
+function filter() {
+  const wanted = plain(search.value), all = `${rows.length} ${rows.length === 1 ? "song" : "songs"}`;
+  let found = 0;
+  for (const row of rows) {
+    row.hidden = !plain(row.querySelector("h2").textContent).includes(wanted);
+    if (!row.hidden) found++;
+  }
+  document.getElementById("count").textContent =
+    !wanted ? all : found ? `${found} of ${all}` : "No song has that in its title";
+}
+search.addEventListener("input", filter);
+addEventListener("pageshow", filter);     // coming back, the browser may fill in the last search
+filter();
+</script>"""
+
+
+def describe(data: dict) -> tuple[str, list[str]]:
+    """Title and facts from a song.json. Older ones lack some fields."""
+    facts = []
+    if data.get("right") or data.get("left"):
+        facts.append("Piano, two hands")
+    elif "notes" in data:
+        facts.append("Singing and chords" if data["notes"] else "Chords only")
+    if data.get("key"):
+        facts.append(f"Key: {data['key']}")
+    if data.get("tempo"):
+        facts.append(f"Tempo: {round(data['tempo'])}")
+    if data.get("chords"):      # they run to the end of the song
+        facts.append(clock(data["chords"][-1]["end"]))
+    "".join([data["title"], *facts]).encode()       # half a character can't be written to the page
+    return data["title"], facts
+
+
+def library_html(songs: list[tuple[str, str, list[str]]]) -> str:
+    """The whole page, from the folder name, title and facts of each song."""
+    rows = "\n".join(
+        # The player shows its link back when it sees #library.
+        f'    <li><a href="{quote(name, safe="")}/player.html#library"><h2>{escape(title)}</h2>'
+        f'<p class="facts">{"".join(f"<span>{escape(fact)}</span>" for fact in facts)}</p></a></li>'
+        for name, title, facts in songs)
+    return fill_page("library.html", {"body": LIST % rows if songs else EMPTY})
+
+
+def write_library(folder: Path) -> list[str]:
+    """Write library.html for the songs in `folder`, newest first. Returns the folders it couldn't read."""
+    page = folder / "library.html"
+    if page.exists() and MARKER.encode() not in page.read_bytes():
+        raise FileExistsError(f"{page} was not made by chordout; move or rename it first")
+    songs, skipped = [], []
+    for song in sorted(folder.iterdir()):
+        try:
+            data, player = song / "song.json", song / "player.html"
+            if data.is_file() and player.is_file():
+                facts = describe(json.loads(data.read_text(encoding="utf-8")))
+                songs.append((player.stat().st_mtime, song.name, *facts))
+        except Exception:       # the file can hold anything, and one bad song must not hide the others
+            skipped.append(song.name)
+    songs.sort(key=lambda song: song[0], reverse=True)
+    with tempfile.TemporaryDirectory(dir=folder, prefix=".chordout-") as temporary:
+        new = Path(temporary) / "library.html"
+        new.write_text(library_html([song[1:] for song in songs]), encoding="utf-8")
+        new.replace(page)
+    return skipped

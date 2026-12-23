@@ -19,7 +19,7 @@ Working assumption, offered to the user and not corrected: it is for learning an
 
 - Live transcription, sorting notes by instrument, sheet music for anything but the sung melody, chords and piano pieces.
 - Finding verses and choruses automatically. A section is any run of bars the user picks **(call)**.
-- Loading an MP3 from inside the app. The command does the conversion and the app opens the result **(call)**.
+- Loading an MP3 from inside the app. The command does the conversion and the app opens the result **(call)**. This is the next feature, with a design of its own.
 - Lyrics, harmonies or backing vocals as separate lines, training our own models.
 
 ## Anti-goals
@@ -81,6 +81,10 @@ With nothing picked, Play covers the whole song. Picking bars stops the sound. P
 **Simple and detailed (user request).** The detailed melody keeps quick slides and ornaments as notes. The simple one starts a new note only where the model is surer of one, so most of them join the note beside them; its sheet rounds to eighth notes. The switch opens on Simple and changes the notes on the strip, the melody sound and the sheet music together, also while playing. A song without singing has no switch.
 
 **Piano pieces (user request).** A recording without singing is an arrangement, so it is written for the right and left hand: a piano staff, `piano.mid` with a track for each hand, and Right and Left lines in `chords.txt`, two bars per row, instead of Voice. The strip shows both hands, the left one outlined as well as in another colour. The sounds are the original song, the piano and no sound, and each hand can be turned off to practise it.
+
+**Song library (user request).** The user expected one app, not a separate file per song. `library.html`, beside the song folders, lists every folder that has both `song.json` and `player.html`: title, singing or piano piece, key, tempo and length, newest first by the time the player was made, with a search box for titles. It is written again after every conversion, and by `chordout --library FOLDER` after songs are moved, renamed or deleted. It is one offline page in the player's style.
+
+The player links back with "All songs". A page opened from disk can't look for other files, so it shows the link when it was opened from the library or when its folder has the song's name **(call)**. A whole song folder moved away from its library therefore keeps a link that leads nowhere.
 
 ## Approaches considered
 
@@ -159,11 +163,13 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
 - LilyPond fails on a song: the one exception to all-or-nothing. Keep every other file and `sheet.ly`, and say the PDF is missing. If only one version's sheet was drawn, the player shows it for both, with a note.
 - The note model can't be downloaded or saved, or its files are damaged: one-line error that says which, nothing written.
 - The browser can't be opened: print the path of the player.
+- The library page can't be written, or a `library.html` there isn't chordout's: say so in one line and leave it alone. The finished song is kept and opens.
+- A `song.json` can't be read: leave that song out of the library and say so in one line. Fields that older versions didn't write are just not shown.
 
 ## Checking it
 
 - **First task, before building the rest:** install the three tools together and run each on one real song. None has been run yet, and this is the biggest technical unknown. Report run time.
-- **Automated tests** for our own logic: chord-name translation, beat snapping, phrases, attacks and note pitches (from synthetic tones), sheet layout, note rounding, the LilyPond script, chord pitches and the player's data. No model downloads in these tests.
+- **Automated tests** for our own logic: chord-name translation, beat snapping, phrases, attacks and note pitches (from synthetic tones), sheet layout, note rounding, the LilyPond script, chord pitches, the player's data and the library page. No model downloads in these tests.
 - **Accuracy check:** about three songs whose chords the user knows, compared bar by bar, with root, chord type and bar position scored separately. The user judges whether it is good enough to use.
 - **Sheet music:** LilyPond draws every chord type and a test song without warnings.
 - **Player:** playback logic runs in Node against a pretend audio clock, as part of the tests. Scrolling, sound and look are checked in a real browser.
@@ -175,6 +181,7 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
 3. Separation, vocal notes, MIDI and the Voice line.
 4. LilyPond sheet music.
 5. The player.
+6. The song library.
 
 ## Left to the builder
 

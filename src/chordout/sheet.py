@@ -120,7 +120,7 @@ def cells(song: Song) -> list[Cell]:
     return out
 
 
-def _clock(seconds: float) -> str:
+def clock(seconds: float) -> str:
     return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
 
 
@@ -142,7 +142,7 @@ def render_sheet(song: Song) -> str:
                   for i in range(min(per_row, len(bars)))]
         for i in range(0, len(bars), per_row):
             row = bars[i:i + per_row]
-            lines = [_clock(row[0].start)]
+            lines = [clock(row[0].start)]
             for name, part in lines_of.items():
                 padded = " | ".join(getattr(c, part).ljust(w) for c, w in zip(row, widths))
                 lines.append(f"{name.ljust(6)} | {padded} |")
@@ -150,7 +150,7 @@ def render_sheet(song: Song) -> str:
     else:
         lines = ["No bars found: chords are listed by time."]
         for cell in bars:
-            lines.append(f"{_clock(cell.start)}  {cell.chords}")
+            lines.append(f"{clock(cell.start)}  {cell.chords}")
             for name, part in parts.items():
                 if text := getattr(cell, part):
                     lines.append(f"      {name}: {text}" if song.is_piece else f"      {text}")

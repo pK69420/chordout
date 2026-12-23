@@ -46,6 +46,14 @@ def _text(content: bytes) -> str:
     return base64.b64encode(content).decode()
 
 
+def fill_page(name: str, values: dict[str, str]) -> str:
+    """The template with its placeholders filled in, in the player's style."""
+    folder = Path(__file__).parent
+    values = {"style": (folder / "player.css").read_text(encoding="utf-8")} | values
+    # In one pass, so a title that looks like a placeholder stays as it is.
+    return re.sub(r"\{\{(\w+)\}\}", lambda match: values[match[1]], (folder / name).read_text(encoding="utf-8"))
+
+
 def player_html(
     song: Song, detailed: Song | None = None, sheets: dict[str, dict] | None = None,
     audio: dict[str, bytes] | None = None, length: float = 0,
@@ -70,17 +78,11 @@ def player_html(
         },
         "audio": {name: _text(mp3) for name, mp3 in (audio or {}).items()},
     }, allow_nan=False)
-    folder = Path(__file__).parent
-    template, style, script = (
-        (folder / f"player.{kind}").read_text(encoding="utf-8") for kind in ("html", "css", "js"))
-    values = {
-        "style": style,
-        "script": script,
+    return fill_page("player.html", {
+        "script": Path(__file__).with_name("player.js").read_text(encoding="utf-8"),
         "title": escape(song.title),
         "key": escape(song.key),
         "meter": f"<span>Time: {song.meter}/4 (estimated)</span>" if song.meter else "",
         "tempo": "" if song.tempo is None else f"<span>Tempo: {song.tempo:.0f}</span>",
         "data": data.replace("<", r"\u003c"),
-    }
-    # In one pass, so a title that looks like a placeholder stays as it is.
-    return re.sub(r"\{\{(\w+)\}\}", lambda match: values[match[1]], template)
+    })

@@ -9,7 +9,8 @@ a MIDI melody, and the isolated voice and instrumental as audio.
 - Design: `docs/superpowers/specs/2026-12-23-chord-sheet-design.md`
 - Plan: `docs/superpowers/plans/2026-12-23-chord-sheet.md`
 
-**Status:** the first version is built: chord sheet, separated audio, melody, piano pieces, sheet music and player.
+**Status:** the first version is built: chord sheet, separated audio, melody, piano pieces, sheet music, player and song library.
+**Next feature:** a full app where MP3s are dropped in and converted. It needs its own design first.
 
 The melody has two versions: detailed (keeps quick slides and ornaments) and simple (easier to follow, the default).
 `split_notes` in `models.py` finds the notes of both; they differ in how sure the model must be of a note edge.
@@ -23,11 +24,13 @@ bars), `demucs` (voice separation), GAME (sung notes, an ONNX model downloaded
 from GitHub and run with `onnxruntime`), `swift-f0` (sung pitch), `transkun` (piano notes), `librosa` (reading audio, attacks), `pretty_midi`, `pytest`.
 LilyPond 2.26 from Homebrew (the PyPI package is old and Intel-only). The player is one
 HTML file with plain JS and Web Audio; `player.py` joins it from `player.html`, `.css` and `.js`.
+`library.py` makes `library.html`, the page that lists the songs of a folder, in the player's style.
 
 ## Commands
 
 - Install: `brew install lilypond`, then `uv sync`
 - Run: `uv run chordout "song.mp3"` (opens the player; put `BROWSER=true` in front to prevent that)
+- List a folder's songs again: `uv run chordout --library FOLDER` (writes its `library.html`)
 - Test: `uv run pytest`
 - Build: `uv build`
 
@@ -49,5 +52,5 @@ HTML file with plain JS and Web Audio; `player.py` joins it from `player.html`, 
 - Download or run models in automated tests.
 - Simplify detailed chords to major/minor to look more accurate.
 - Commit audio files.
-- Add JS libraries, a server or network requests to the player.
-- Add live transcription or instrument sorting without a new design.
+- Add JS libraries, a server or network requests to the player or the library.
+- Add live transcription, instrument sorting or the full app without a new design.

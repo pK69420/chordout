@@ -21,7 +21,7 @@ const song = {
 };
 
 /** The page after loading, with a clock that only `go` moves. */
-function open(data = song, { latency = 0, calm = false, decode = async name => ({ name, duration: data.length }) } = {}) {
+function open(data = song, { latency = 0, calm = false, address = "/songs/Song/player.html", decode = async name => ({ name, duration: data.length }) } = {}) {
   let time = 0, frame = null, timer = null;
   let halted = null, lost = 0, state = "running", changed = null;     // the audio clock, which can stop
   const started = [], decoded = [];
@@ -87,7 +87,9 @@ function open(data = song, { latency = 0, calm = false, decode = async name => (
     version: ["simple", "detailed"].map(value => element({ value })),
     sound: ["backing", "original", "piano", "voice", "none"].map(value => element({ value })),
   };
+  const [pathname, hash = ""] = address.split(/(?=#)/);
   const context = {
+    location: { pathname, hash },
     document: Object.assign(page, {
       body: element(), getElementById: id => byId[id] ?? null, createElement: () => element(),
       createElementNS: () => element(), getElementsByName: name => radios[name],
@@ -456,3 +458,12 @@ for (const [what, data, version] of [
     near(held[0].node.stopped, 2.08 + .07, .001);     // and not past the end of the section
   });
 }
+
+test("All songs is there beside the library, not once the page is moved out of its folder", () => {
+  const shown = (address, title = "Song") => !open({ ...song, simple: { ...song.simple, title } }, { address }).byId["all-songs"].hidden;
+  assert.equal(shown("/songs/Song/player.html"), true);
+  assert.equal(shown("/Desktop/player.html"), false);
+  assert.equal(shown("/songs/Renamed/player.html#library"), true);
+  assert.equal(shown("/songs/50%25%20%231/player.html", "50% #1"), true);
+  assert.equal(shown(`/songs/${encodeURIComponent("Café".normalize("NFD"))}/player.html`, "Café"), true);
+});

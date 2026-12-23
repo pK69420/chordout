@@ -25,6 +25,8 @@ body {
 header, .controls, .map { padding-inline: var(--side); }
 header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
 h1 { margin: 0; font-size: 1.75rem; line-height: 1.25; font-weight: 600; overflow-wrap: anywhere; }
+#all-songs { display: inline-block; margin-bottom: .2rem; padding-block: .25rem; color: var(--quiet); text-underline-offset: .2em; }
+#all-songs:hover { color: var(--ink); }
 h2 { margin: 0; font-size: 1.15rem; font-weight: 600; }
 p { margin: 0; color: var(--quiet); }
 .facts { display: flex; flex-wrap: wrap; gap: 0 1.5rem; margin-top: .25rem; }

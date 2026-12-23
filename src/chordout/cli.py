@@ -19,6 +19,7 @@ import numpy as np
 import soundfile
 
 from chordout import models
+from chordout.library import write_library
 from chordout.lily import engrave, to_lilypond
 from chordout.melody import has_singing, phrases, transcribe, write_midi
 from chordout.names import chord_pitches, estimate_key
@@ -193,6 +194,12 @@ def save(
         out.rename(folder)
 
 
+def _update_library(folder: Path) -> None:
+    for name in write_library(folder):
+        print(f"chordout: left {name} out of the library, can't read its song.json", file=sys.stderr)
+    _say(f"All songs: {folder / 'library.html'}")
+
+
 def _open_player(player: Path) -> None:
     try:
         opened = webbrowser.open(player.resolve().as_uri())
@@ -204,8 +211,21 @@ def _open_player(player: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="chordout", description="Turn a song into a chord sheet.")
-    parser.add_argument("song", type=Path, help="an MP3 or other audio file")
-    path = parser.parse_args(argv).song
+    what = parser.add_mutually_exclusive_group(required=True)
+    what.add_argument("song", type=Path, nargs="?", help="an MP3 or other audio file")
+    what.add_argument("--library", type=Path, metavar="FOLDER",
+                      help="only list the finished songs in FOLDER again, in its library.html")
+    arguments = parser.parse_args(argv)
+    if arguments.library:
+        try:
+            if not arguments.library.is_dir():
+                raise InputError(f"{arguments.library} is not a folder")
+            _update_library(arguments.library)
+        except (InputError, OSError) as error:
+            print(f"chordout: {error}", file=sys.stderr)
+            return 1
+        return 0
+    path = arguments.song
     folder = path.with_suffix("")
     try:
         if not path.is_file():
@@ -227,5 +247,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"chordout: {error}", file=sys.stderr)
         return 1
     _say(f"Done: {folder}")
+    try:
+        _update_library(folder.parent)
+    except OSError as error:        # the song itself is safe
+        print(f"chordout: the library page is not updated: {error}", file=sys.stderr)
     _open_player(folder / "player.html")
     return 0
