@@ -118,11 +118,12 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
 2. **Beats and bars:** `beat-this`, which returns beats and downbeats in seconds. Where the model mixed two beat levels, long gaps are split so the beats are even, but never faster than 140 BPM. Two half bars in a row become one bar. Tempo is 60 / median beat gap.
 3. **Separation:** `demucs`, default `htdemucs` model. The instrumental is the sum of the non-vocal stems.
 4. **Vocal to MIDI (our code):**
-   - GAME 1.0.3 medium (openvpi, MIT licence, ONNX) finds the notes, so a pitch repeated on a new syllable is a new note. The user rejected splitting by pitch alone, which merged those. A note edge needs a score of 0.05 in the detailed melody and 0.2 in the simple one.
-   - The voice is given to GAME in phrases, split at silence and never over 20 s: its memory grows with the square of the length. It samples at random, so a fixed seed keeps the notes the same for the same audio.
+   - GAME 1.0.3 medium (openvpi, MIT licence, ONNX) finds the notes, so a pitch repeated on a new syllable is a new note. The user rejected splitting by pitch alone, which merged those. A note edge needs a score of 0.05 in the detailed melody and 0.2 in the simple one; that a note is sung needs 0.2 in both.
+   - The voice is given to GAME in phrases, split at pauses of 0.3 s or more. Its memory grows with the square of the length, so singing that goes on for more than 20 s is cut at the quietest spot. Both sides hear 1 s past the cut, so GAME hears at most 22 s at once, and each note there is kept once.
+   - The same MP3 gives the same melody every time: GAME's sampling and the random shift in `demucs` have fixed seeds.
    - GAME's files (180 MB) are downloaded from its GitHub release the first time a song has singing, checked by SHA-256, and kept in `~/.cache/chordout`.
    - **FFT (user request):** a note is also cut where the voice's spectrum clearly gains new sound, away from the note's edges.
-   - `swift-f0` on the voice gives pitch and confidence every 16 ms. A note's pitch is the median over its middle, or GAME's own where `swift-f0` is unsure. Its model ships in the package (MIT licence). It replaced `librosa.pyin`, which was off the beat and weak on high and low notes.
+   - `swift-f0` on the voice gives pitch and confidence every 16 ms. A note's pitch is the median over its middle if `swift-f0` is sure of at least half of it, otherwise GAME's own. A pitch more than 1.5 semitones from GAME's must also hold steady for most of the note, so a consonant or slide doesn't become a wrong low note. A piece cut off at an attack keeps its note's pitch under the same rule. Its model ships in the package (MIT licence). It replaced `librosa.pyin`, which was off the beat and weak on high and low notes.
    - Skip all of this where the voice track is only faint leakage. Drop notes under 50 ms.
    - Remove the singer's overall tuning offset, then round to semitones. If the notes don't agree on an offset (rap, speech), remove none.
    - Drop fake leaps: notes of 0.2 s or less, 8 or more semitones from the notes around them, where the pitch was unsure. Confident high notes stay.
@@ -149,7 +150,7 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
 - No usable bars found: lay chords out by timestamp instead, and say so. Skip the sheet music; the player's sections are then chords instead of bars.
 - LilyPond not installed: stop before the slow steps and give the install command.
 - LilyPond fails on a song: the one exception to all-or-nothing. Keep every other file and `sheet.ly`, and say the PDF is missing. If only one version's sheet was drawn, the player shows it for both, with a note.
-- The note model can't be downloaded: one-line error, nothing written. The next run tries again.
+- The note model can't be downloaded or saved, or its files are damaged: one-line error that says which, nothing written.
 - The browser can't be opened: print the path of the player.
 
 ## Checking it

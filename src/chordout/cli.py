@@ -101,8 +101,9 @@ def analyse(path: Path) -> tuple[Song, np.ndarray, np.ndarray, int]:
     if has_singing(vocals, instrumental):
         _say("Writing down the melody...")
         voice = vocals.mean(axis=0)
-        notes, simple = transcribe(voice, stem_sr, models.track_pitch(voice, stem_sr),
-                                   *models.split_notes(voice, stem_sr, phrases(voice, stem_sr)))
+        spans = phrases(voice, stem_sr)
+        notes, simple = transcribe(voice, stem_sr, models.track_pitch(voice, stem_sr), spans,
+                                   *models.split_notes(voice, stem_sr, spans))
     song = Song(path.stem, key, flats, tempo, beats, downbeats, chords, notes, simple)
     return song, vocals, instrumental, stem_sr
 
@@ -195,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
             _say("No bars found, so there is no sheet music.")
         _say("Writing files...")
         save(song, vocals, instrumental, sr, folder)
-    except (InputError, models.DownloadError) as error:
+    except (InputError, models.ModelError) as error:
         print(f"chordout: {error}", file=sys.stderr)
         return 1
     _say(f"Done: {folder}")

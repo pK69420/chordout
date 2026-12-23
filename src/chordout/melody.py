@@ -15,12 +15,17 @@ Sung = tuple[float, float, float]  # start, end and unrounded MIDI pitch
 FAINT = 0.01  # 40 dB below the loudest second; leakage where nobody sings is fainter still
 FRAME = 0.016  # seconds between swift-f0's pitches
 PAUSE_SECONDS = 0.3  # a shorter silence does not end a phrase
-PHRASE_SECONDS = 20  # no phrase is longer, because the model's memory grows with the square of it
+PHRASE_SECONDS = 20  # longer singing is cut, because the model's memory grows with the square of it
+OVERLAP_SECONDS = 1
 MARGIN_SECONDS = 0.1  # kept around a phrase, so that soft starts and ends are heard
 SHORTEST = 0.05  # seconds; anything shorter is a blip
 # A new attack this close to a note's start or end is that edge itself.
 EDGE_SECONDS = 0.09
 SURE = 0.5  # swift-f0's confidence that a frame is sung
+# A tracked pitch further than this from the model's own must hold steady for most of the note.
+CLOSE_SEMITONES = 1.5
+STEADY_SEMITONES = 0.5
+STEADY_SHARE = 0.7
 # How well notes agree on a tuning, 0 to 1. Measured: singing 0.25 and up, speech 0.17 at most.
 IN_TUNE = 0.2
 # A leap that is short, far from the notes around it and unsure is a wrong pitch, not singing.
@@ -63,25 +68,44 @@ def _is_fake(notes: list[Note], i: int, confidence: np.ndarray) -> bool:
 
 
 def phrases(voice: np.ndarray, sr: int) -> list[tuple[int, int]]:
-    """First and last sample of each stretch of singing in mono audio."""
+    """First and last sample to hear for each stretch of singing in mono audio.
+
+    Stretches longer than PHRASE_SECONDS are cut, and both sides hear OVERLAP_SECONDS past the cut.
+    """
     window, hop = 4096, 1024
-    longest = PHRASE_SECONDS * sr
-    spans = []
+    longest, overlap, margin = (round(s * sr) for s in (PHRASE_SECONDS, OVERLAP_SECONDS, MARGIN_SECONDS))
+    stretches = []
     for start, end in librosa.effects.split(voice, top_db=30, frame_length=window, hop_length=hop).tolist():
-        if spans and start - spans[-1][1] < PAUSE_SECONDS * sr and end - spans[-1][0] < longest:
-            start = spans.pop()[0]
+        if stretches and start - stretches[-1][1] < PAUSE_SECONDS * sr:
+            start = stretches.pop()[0]
+        stretches.append((start, end))
+    spans = []
+    for start, end in stretches:
+        first, last = max(start - margin, 0), min(end + margin, len(voice))
         while end - start > longest:
             level = librosa.feature.rms(y=voice[start : start + longest], frame_length=window, hop_length=hop)[0]
             half = len(level) // 2
-            quietest = start + (half + int(level[half:-1].argmin())) * hop
-            spans.append((start, quietest))
-            start = quietest
-        spans.append((start, end))
-    margin = round(MARGIN_SECONDS * sr)
-    # Phrases that touch share the gap, or their notes would overlap.
-    middles = [(a[1] + b[0]) // 2 for a, b in pairwise(spans)]
-    return [(max(start - margin, low), min(end + margin, high))
-            for (start, end), low, high in zip(spans, [0, *middles], [*middles, len(voice)])]
+            start += (half + int(level[half:-1].argmin())) * hop  # the quietest spot
+            spans.append((first, min(start + overlap, last)))
+            first = start - overlap
+        spans.append((first, last))
+    return spans
+
+
+def _join(phrases: list[list[Sung]], spans: list[tuple[int, int]], sr: int) -> list[Sung]:
+    """The notes of all phrases, with each note near a cut kept once, from the side it starts on."""
+    joined = phrases[0]
+    for notes, (_, heard_until), (heard_from, _) in zip(phrases[1:], spans, spans[1:]):
+        cut = (heard_from + heard_until) / 2 / sr
+        joined = [note for note in joined if note[0] < cut]
+        notes = [note for note in notes if note[1] > cut]
+        if joined and notes and joined[-1][1] > heard_until / sr - SHORTEST and notes[0][0] < cut:
+            # The earlier side stopped hearing this note before it ended.
+            joined[-1] = (joined[-1][0], notes[0][1], joined[-1][2])
+        last = joined[-1][1] if joined else 0
+        # The two sides can place the same edge a little apart, so compare middles.
+        joined += [(max(start, last), end, midi) for start, end, midi in notes if (start + end) / 2 > last]
+    return joined
 
 
 def _attacks(voice: np.ndarray, sr: int) -> np.ndarray:
@@ -109,27 +133,35 @@ def _split(notes: list[Sung], attacks: np.ndarray) -> list[Sung]:
 
 
 def _sung_pitch(start: float, end: float, midi: float, pitch) -> float:
-    """The median tracked pitch in the middle of a note, or `midi` if the tracker is unsure there."""
+    """The median tracked pitch in the middle of a note, or `midi` without good evidence against it."""
     edge = 0.15 * (end - start)
-    middle = ((pitch.timestamps >= start + edge) & (pitch.timestamps < end - edge)
-              & (pitch.confidence > SURE))
-    if middle.sum() < 3:
+    middle = (pitch.timestamps >= start + edge) & (pitch.timestamps < end - edge)
+    tracked = 69 + 12 * np.log2(pitch.pitch_hz[middle & (pitch.confidence > SURE)] / 440)
+    if len(tracked) < max(3, middle.sum() / 2):
         return midi
-    return float(69 + 12 * np.log2(np.median(pitch.pitch_hz[middle]) / 440))
+    found = float(np.median(tracked))
+    # A slide or a consonant passes through many pitches; a note of its own stays on one.
+    steady = (abs(tracked - found) <= STEADY_SEMITONES).sum()
+    if abs(found - midi) > CLOSE_SEMITONES and steady < max(4, STEADY_SHARE * middle.sum()):
+        return midi
+    return found
 
 
 def transcribe(
-    voice: np.ndarray, sr: int, pitch, detailed: list[Sung], simple: list[Sung]
+    voice: np.ndarray, sr: int, pitch, spans: list[tuple[int, int]],
+    detailed: list[list[Sung]], simple: list[list[Sung]],
 ) -> tuple[list[Note], list[Note]]:
     """The detailed and the simple melody of a mono voice.
 
-    `pitch` is its `models.track_pitch`; `detailed` and `simple` are from `models.split_notes`.
+    `pitch` is its `models.track_pitch`; `detailed` and `simple` are from `models.split_notes` for `spans`.
     """
     attacks = _attacks(voice, sr)
-    detailed, simple = (
-        [(a, b, _sung_pitch(a, b, midi, pitch)) for a, b, midi in _split(notes, attacks)]
-        for notes in (detailed, simple)
-    )
+
+    def pitched(notes: list[Sung]) -> list[Sung]:
+        return [(start, end, _sung_pitch(start, end, midi, pitch)) for start, end, midi in notes]
+
+    # First whole notes, so that a piece without a clear pitch of its own keeps its note's.
+    detailed, simple = (pitched(_split(pitched(_join(notes, spans, sr)), attacks)) for notes in (detailed, simple))
     tuning = _tuning(detailed)
 
     def named(sung: list[Sung]) -> list[Note]:

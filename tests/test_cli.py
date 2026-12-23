@@ -297,7 +297,7 @@ def test_analyse_transcribes_the_voice(tmp_path, no_models, monkeypatch):
     def split(audio, sr, phrases):
         assert audio == pytest.approx(voice.mean(axis=0)) and sr == 44100
         assert phrases == [(0, len(audio))]
-        return [(0.0, .4, 69.0), (.4, .5, 70.0), (.5, .9, 69.0)], [(0.0, .9, 69.0)]
+        return [[(0.0, .4, 69.0), (.4, .5, 70.0), (.5, .9, 69.0)]], [[(0.0, .9, 69.0)]]
 
     monkeypatch.setattr(models, "track_pitch", track)
     monkeypatch.setattr(models, "split_notes", split)
@@ -317,7 +317,7 @@ def test_analyse_skips_the_melody_of_faint_leakage(tmp_path, no_models, monkeypa
 def test_voice_too_weak_for_the_simple_melody_is_no_singing(tmp_path, no_models, monkeypatch, capsys):
     monkeypatch.setattr(models, "separate", lambda path: (*stems(), 44100))
     monkeypatch.setattr(models, "track_pitch", lambda audio, sr: unsure(60))
-    monkeypatch.setattr(models, "split_notes", lambda *args: ([(0.0, .1, 57.0)], []))
+    monkeypatch.setattr(models, "split_notes", lambda *args: ([[(0.0, .1, 57.0)]], [[]]))
     assert main([str(wav(tmp_path / "tone.wav"))]) == 0
     assert "No singing found" in capsys.readouterr().out
     assert not list((tmp_path / "tone").glob("*.mid"))
@@ -328,7 +328,7 @@ def test_failed_model_download_is_one_clear_line(tmp_path, no_models, monkeypatc
     monkeypatch.setattr(models, "track_pitch", lambda audio, sr: unsure(60))
 
     def offline(*args):
-        raise models.DownloadError("can't download the note model")
+        raise models.ModelError("can't download the note model")
 
     monkeypatch.setattr(models, "split_notes", offline)
     assert main([str(wav(tmp_path / "tone.wav"))]) == 1

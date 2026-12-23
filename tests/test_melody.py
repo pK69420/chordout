@@ -37,8 +37,9 @@ def quiet(seconds):
 def melodies(detailed, simple=None, pitch=None, voice=None):
     """Transcribes notes as the model gives them; without `pitch` the tracker hears nothing."""
     pitch = track(np.full(1000, np.nan)) if pitch is None else pitch
-    return transcribe(quiet(16) if voice is None else voice, SR, pitch, detailed,
-                      detailed if simple is None else simple)
+    simple = detailed if simple is None else simple
+    voice = quiet(16) if voice is None else voice
+    return transcribe(voice, SR, pitch, [(0, len(voice))], [detailed], [simple])
 
 
 def in_a_row(*parts, start=0.0):   # (midi, seconds) one after the other
@@ -97,7 +98,32 @@ def test_pitch_comes_from_the_tracker():
 
 def test_pitch_ignores_the_slides_at_both_ends():
     curve = np.concatenate([np.linspace(55, 60, 5), np.full(20, 60), np.linspace(60, 65, 5)])
-    assert pitches([(0.0, .48, 48.0)], pitch=track(curve)) == both(60)
+    assert pitches([(0.0, .48, 59.0)], pitch=track(curve)) == both(60)
+
+
+CONSONANT = [None, 52, 53, 54, 55, 56, 57] + [None] * 57   # a scoop in the first 0.1 s of a note
+
+
+def test_scoop_before_an_attack_keeps_the_pitch_of_the_whole_note():
+    voice = np.concatenate([tone(.1), quiet(.03), tone(1)])
+    curve = track([np.nan if m is None else m for m in CONSONANT], sure=.6)
+    assert pitches([(0.0, 1.1, 59.0)], pitch=curve, voice=voice) == both(59, 59)
+
+
+def test_real_quick_pitch_change_at_an_attack_survives():
+    voice = np.concatenate([tone(.1), quiet(.03), tone(1)])
+    curve = track([55] * 8 + [59] * 60)
+    assert pitches([(0.0, 1.1, 59.0)], pitch=curve, voice=voice) == both(55, 59)
+
+
+def test_a_few_sure_frames_do_not_decide_a_long_note():
+    curve = np.full(130, np.nan)
+    curve[60:63] = 53
+    assert pitches([(0.0, 2.0, 59.0)], pitch=track(curve)) == both(59)
+
+
+def test_slide_through_a_note_does_not_decide_its_pitch():
+    assert pitches([(0.0, .48, 59.0)], pitch=track(np.linspace(50, 60, 30))) == both(59)
 
 
 def test_model_pitch_is_used_where_the_tracker_is_unsure():
@@ -182,18 +208,46 @@ def test_short_pause_does_not_split_a_phrase():
     assert len(spans(tone(1), quiet(.25), tone(1))) == 1
 
 
-def test_joined_phrases_stay_under_twenty_seconds_and_do_not_overlap():
-    found = spans(*[tone(6), quiet(.25)] * 7)
-    assert len(found) == 3
-    assert all(last - first < 20 for first, last in found)
-    assert all(a[1] <= b[0] for a, b in zip(found, found[1:]))
-
-
-def test_long_phrase_is_cut_where_it_is_quietest():
+def test_long_singing_is_cut_where_it_is_quietest_and_heard_from_both_sides():
     first, second = spans(tone(16), tone(.5) * .1, tone(10))   # soft, but no silence
     assert first[0] == 0
-    assert first[1] == second[0] == pytest.approx(16.25, abs=.25)
+    assert (first[1] + second[0]) / 2 == pytest.approx(16.25, abs=.25)
+    assert first[1] - second[0] == pytest.approx(2, abs=.01)
     assert second[1] == pytest.approx(26.5, abs=.01)
+
+
+def test_short_pauses_are_where_long_singing_is_cut():
+    found = spans(*[tone(6), quiet(.25)] * 7)
+    assert len(found) == 3
+    assert all(last - first <= 22 for first, last in found)
+    assert all((a[1] + b[0]) / 2 % 6.25 == pytest.approx(6.125, abs=.1) for a, b in zip(found, found[1:]))
+
+
+def joined(left, right):   # two phrases that both hear 9 to 11 s
+    voice = quiet(20)
+    notes = [left, right]
+    simple = transcribe(voice, SR, track([np.nan]), [(0, 11 * SR), (9 * SR, 20 * SR)], notes, notes)[1]
+    return [(n.start, n.end) for n in simple]
+
+
+@pytest.mark.parametrize("left, right, expected", [
+    # A note across the cut, heard whole from both sides.
+    ([(8.0, 9.5), (9.5, 10.4), (10.4, 11.0)], [(9.0, 9.5), (9.52, 10.41), (10.41, 12.0)],
+     [(8, 9.5), (9.5, 10.4), (10.41, 12)]),
+    # An edge right at the cut, a little to the other side in each.
+    ([(9.0, 9.99), (9.99, 10.5)], [(9.0, 10.01), (10.01, 10.5), (10.5, 12.0)], [(9, 9.99), (9.99, 10.5), (10.5, 12)]),
+    ([(9.0, 10.01), (10.01, 10.5)], [(9.0, 9.99), (9.99, 10.5), (10.5, 12.0)], [(9, 10.01), (10.01, 10.5), (10.5, 12)]),
+    # Longer than what both sides hear.
+    ([(7.0, 11.0)], [(9.0, 13.0), (13.0, 14.0)], [(7, 13), (13, 14)]),
+    # Only one side hears an edge.
+    ([(9.0, 9.8), (9.8, 10.3)], [(9.0, 9.8), (9.8, 12.0)], [(9, 9.8), (9.8, 10.3), (10.3, 12)]),
+    # Nothing sung at the cut.
+    ([(8.0, 9.5)], [(9.0, 9.5), (10.5, 12.0)], [(8, 9.5), (10.5, 12)]),
+    ([], [(9.5, 12.0)], [(9.5, 12)]),
+    ([(8.0, 10.5)], [], [(8, 10.5)]),
+])
+def test_notes_at_a_cut_are_kept_once_and_whole(left, right, expected):
+    assert joined([(*n, 60.0) for n in left], [(*n, 60.0) for n in right]) == expected
 
 
 def test_phrases_stay_inside_the_audio():

@@ -3,6 +3,7 @@
 import io
 import logging
 import os
+import random
 import shutil
 import sys
 import warnings
@@ -17,13 +18,14 @@ GAME = "GAME-1.0.3-medium-onnx"
 GAME_URL = f"https://github.com/openvpi/GAME/releases/download/v1.0.3/{GAME}.zip"
 GAME_SHA256 = "5b7a21e64c6310efac399f5d12838fffa70565be162436b5a4a65f290721e7d8"
 GAME_PARTS = "encoder", "dur2bd", "segmenter", "bd2dur", "estimator"
-# How likely a note edge, and that a note is sung, must be. The detailed melody takes more than the simple one.
+# How likely a note edge must be: the detailed melody takes more of them than the simple one.
 BOUNDARY_THRESHOLDS = 0.05, 0.2
+SUNG_THRESHOLD = 0.2  # how likely it must be that a note is sung
 SAMPLING_STEPS = 8
 
 
-class DownloadError(Exception):
-    """A model can't be downloaded; the message is for the user."""
+class ModelError(Exception):
+    """A model can't be used; the message is for the user."""
 
 
 # onnxruntime reports usage to Microsoft unless this is set before it is imported.
@@ -72,7 +74,13 @@ def separate(path: Path) -> tuple[np.ndarray, np.ndarray, int]:
     # Not separate_audio_file: it keeps MP3 padding, so stems lag the beats and chords by 25 ms.
     audio, sr = soundfile.read(path, dtype="float32", always_2d=True)
     wav = convert_audio(torch.from_numpy(audio.T), sr, separator.samplerate, separator.audio_channels)
-    _, stems = separator.separate_tensor(wav)
+    # demucs shifts the audio by a random amount, so without a seed each run hears a slightly different voice.
+    state = random.getstate()
+    random.seed(0)
+    try:
+        _, stems = separator.separate_tensor(wav)
+    finally:
+        random.setstate(state)
     vocals = stems.pop("vocals")
     return vocals.numpy(), sum(stems.values()).numpy(), separator.samplerate
 
@@ -98,17 +106,20 @@ def _game_folder() -> Path:
         return folder
     print("Downloading the note model from github.com (180 MB, only once)...", flush=True)
     try:
+        with urllib.request.urlopen(GAME_URL, timeout=30) as response:
+            archive = response.read()
+    except (OSError, http.client.HTTPException) as error:
+        raise ModelError(f"can't download the note model ({error}); it is needed once, "
+                         "so connect to the internet and run chordout again") from error
+    if hashlib.sha256(archive).hexdigest() != GAME_SHA256:
+        raise ModelError("the downloaded note model is damaged; run chordout again")
+    try:
         cache.mkdir(parents=True, exist_ok=True)
         # In the cache, so that the finished folder appears in one move.
         with tempfile.TemporaryDirectory(dir=cache, prefix=".download-") as temporary:
-            archive, unpacked = Path(temporary) / "game.zip", Path(temporary) / GAME
-            with urllib.request.urlopen(GAME_URL, timeout=30) as response, archive.open("wb") as file:
-                shutil.copyfileobj(response, file)
-            with archive.open("rb") as file:
-                if hashlib.file_digest(file, "sha256").hexdigest() != GAME_SHA256:
-                    raise DownloadError("the downloaded note model is damaged; run chordout again")
+            unpacked = Path(temporary) / GAME
             unpacked.mkdir()
-            with zipfile.ZipFile(archive) as files:
+            with zipfile.ZipFile(io.BytesIO(archive)) as files:
                 # Only the files we need, under names we chose.
                 for name in GAME_PARTS:
                     with files.open(f"{GAME}/{name}.onnx") as source, (unpacked / f"{name}.onnx").open("wb") as file:
@@ -118,15 +129,14 @@ def _game_folder() -> Path:
             except OSError:
                 if not folder.is_dir():  # another run may have finished it first
                     raise
-    except (OSError, http.client.HTTPException) as error:
-        raise DownloadError(
-            f"can't download the note model ({error}); it is needed once, so connect to the internet and run chordout again"
-        ) from error
+    except OSError as error:
+        raise ModelError(f"can't save the note model in {cache} ({error})") from error
     return folder
 
 
-def split_notes(voice: np.ndarray, sr: int, phrases: list[tuple[int, int]]) -> list[list[tuple[float, float, float]]]:
-    """Start, end and unrounded MIDI pitch of each sung note, for each of `BOUNDARY_THRESHOLDS`.
+def split_notes(voice: np.ndarray, sr: int, phrases: list[tuple[int, int]]
+                ) -> list[list[list[tuple[float, float, float]]]]:
+    """For each of `BOUNDARY_THRESHOLDS`, each phrase's sung notes as start, end and unrounded MIDI pitch.
 
     `voice` is mono at 44.1 kHz, and `phrases` the first and last sample of each stretch to read.
     """
@@ -137,9 +147,12 @@ def split_notes(voice: np.ndarray, sr: int, phrases: list[tuple[int, int]]) -> l
     onnxruntime.set_seed(0)
     options = onnxruntime.SessionOptions()
     options.intra_op_num_threads = 4  # on an M4, more threads are slower
-    parts = {name: onnxruntime.InferenceSession(folder / f"{name}.onnx", options,
-                                                providers=["CPUExecutionProvider"])
-             for name in GAME_PARTS}
+    try:
+        parts = {name: onnxruntime.InferenceSession(folder / f"{name}.onnx", options,
+                                                    providers=["CPUExecutionProvider"])
+                 for name in GAME_PARTS}
+    except Exception as error:  # onnxruntime has a class of its own for each kind of damage
+        raise ModelError(f"the note model in {folder} is damaged; delete it and run chordout again") from error
 
     def run(name: str, values: dict) -> dict:
         part = parts[name]
@@ -166,11 +179,11 @@ def split_notes(voice: np.ndarray, sr: int, phrases: list[tuple[int, int]]) -> l
                 values["prev_boundaries"] = values["boundaries"]
                 values |= run("segmenter", values)
             values |= run("bd2dur", values)
-            values |= run("estimator", values)
+            values |= run("estimator", values | {"threshold": np.array(SUNG_THRESHOLD, np.float32)})
             edges = first / sr + np.cumsum([0, *values["durations"][0]], dtype=float)
-            notes += [
+            notes.append([
                 (float(start), float(end), float(midi))
                 for start, end, midi, sung in zip(edges, edges[1:], values["scores"][0], values["presence"][0])
                 if sung
-            ]
+            ])
     return versions
