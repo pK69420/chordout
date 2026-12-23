@@ -3,6 +3,7 @@
 import json
 import tempfile
 from functools import lru_cache
+from hashlib import sha256
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
@@ -64,7 +65,8 @@ def row_html(name: str, title: str, facts: list[str]) -> str:
 def app_html(secret: str, largest: int, state: dict | None) -> str:
     """The app's page, with the header, rows and search of the library."""
     return fill_page("app.html", {
-        "secret": secret, "largest": str(largest), "header": HEADER, "row": row_html("", "", []),
+        "secret": secret, "run": sha256(secret.encode()).hexdigest()[:16], "largest": str(largest),
+        "header": HEADER, "row": row_html("", "", []),
         "list_style": _part("library.css"), "list_script": _part("library.js"),
         "state": json.dumps(state).replace("<", r"\u003c"),
     })

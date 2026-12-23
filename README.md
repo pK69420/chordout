@@ -118,12 +118,14 @@ Songs go to `~/Music/chordout`, which is made if it is missing. For another fold
 
 - The file you add is only copied. When a song is finished, its folder and the copy are both in the songs folder, just as
   if you had run the command there, and `library.html` lists it too.
-- You can cancel a song that is waiting or being converted. Once a song is in the line, closing or reloading the page
-  changes nothing. While one still says "Adding...", the browser asks before it leaves the page.
+- You can cancel a song at any point: while it is added, waiting or being converted. Once a song is in the
+  line, closing or reloading the page changes nothing. While one still says "Adding...", the browser asks before it leaves the page.
 - The next song to be finished is the lowest in the line, just above the finished ones.
-- What can't be added, such as a folder or a file that isn't audio, says why beside its name until you dismiss it.
+- What can't be added, such as a folder or a file that isn't audio, says why beside its name until you dismiss it. It is
+  still there when you come back from a song, as long as you use the same browser tab.
 - To stop the app, press Ctrl-C in its Terminal window, or close that window. This stops the conversion too, usually at
-  once and after 10 seconds at most. Songs that were not finished are gone from the line, and nothing half-made is left.
+  once and after 10 seconds at most. Nothing half-made is left. An open page keeps the names of the
+  songs that were not finished, so you know what to add again.
 - Nothing is ever overwritten. A file is refused if its name is taken in the songs folder, also if it differs only in
   capitals or in its extension.
 - A file can be up to 1 GB. The limits on length and format are the same as for the command, and are checked when you add it.

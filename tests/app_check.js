@@ -64,7 +64,10 @@ class Element {
     return event;
   }
   click() { this.clicked = true; return this.fire("click"); }
-  focus() { this.page.document.activeElement = this; }
+  focus() {
+    const able = ["a", "button", "input"].includes(this.tag) || "tabIndex" in this;
+    if (able && !this.hidden && this.isConnected) this.page.document.activeElement = this;
+  }
   getBoundingClientRect() {
     const row = this.page.body.querySelectorAll("li").filter(li => !li.hidden).indexOf(this.closest("li"));
     const top = ABOVE + row * ROW - this.page.window.scrollY;
@@ -92,11 +95,15 @@ const settle = async () => { for (let i = 0; i < 30; i++) await null; };
 const job = (id, name, state = "running", more = {}) => ({ id, name, state, step: state === "running" ? "Separating the voice..." : "", seconds: 0, error: "", ...more });
 const song = (folder, facts = ["Key: G", "3:16"]) => ({ folder, title: folder, facts });
 
+const file = (name, more = {}) => ({ name, size: 5, slice: () => ({ arrayBuffer: async () => new ArrayBuffer(1) }), ...more });
+const gone = () => { throw new TypeError("Failed to fetch"); };        // the answer of an app that was stopped
+const old = () => [403, { error: "this page is from an earlier start of the app; reload it" }];
+
 /** The page after loading, and the app behind it. */
-async function open({ jobs = [], songs = [], stored = {}, first = { jobs, songs } } = {}) {
-  const page = { document: {}, writes: [], pointed: null, timers: new Map(), asked: [], reloads: 0, jobs, songs, answer: null };
+async function open({ jobs = [], songs = [], stored = {}, run = "1st", answer = null, first = { jobs, songs } } = {}) {
+  const page = { document: {}, writes: [], pointed: null, timers: new Map(), asked: [], reloads: 0, jobs, songs, answer };
   const text = html.replace(/<style>.*?<\/style>/s, "").replace(/<script>.*?<\/script>/s, "")
-    .replace(/(id="state">).*?(<\/script>)/s, "$1$2");
+    .replace(/(name="run" content=)"[^"]*"/, `$1"${run}"`).replace(/(id="state">).*?(<\/script>)/s, "$1$2");
   const window = page.window = new Element(page, "window");
   page.body = parse(page, text);
   const document = page.document = page.body;
@@ -108,12 +115,15 @@ async function open({ jobs = [], songs = [], stored = {}, first = { jobs, songs 
   page.writes.length = 0;
   let last = 0;
   const reply = (status, body) => ({ ok: status < 300, status, json: async () => structuredClone(body) });
-  Object.assign(window, {
+  Object.defineProperties(window, Object.getOwnPropertyDescriptors({
     document, window, scrollY: 0, console, Map, Set, JSON, Promise, encodeURIComponent, decodeURIComponent,
     addEventListener: window.addEventListener.bind(window),
     scrollBy(x, y) { window.scrollY += y; }, scrollTo(x, y) { window.scrollY = y; },
     location: { reload() { page.reloads++; } },
-    sessionStorage: { getItem: key => stored[key] ?? null, setItem(key, value) { stored[key] = value; } },
+    get sessionStorage() {
+      if (!stored) throw new Error("storage is blocked");
+      return { getItem: key => stored[key] ?? null, setItem(key, value) { stored[key] = value; } };
+    },
     setTimeout(run, delay) { page.timers.set(++last, { run, delay }); return last; },
     clearTimeout(id) { page.timers.delete(id); },
     async fetch(address, { method = "GET", headers = {}, body } = {}) {
@@ -123,7 +133,7 @@ async function open({ jobs = [], songs = [], stored = {}, first = { jobs, songs 
       return method === "PUT" ? reply(201, page.accept(decodeURIComponent(address.split("name=")[1])))
         : method === "DELETE" ? reply(204) : reply(200, { jobs: page.jobs, songs: page.songs });
     },
-  });
+  }));
   page.accept = name => { const added = job(String(100 + page.asked.length), name, "waiting"); page.jobs = [...page.jobs, added]; return added; };
   page.poll = async (values = {}) => {        // the app has moved on, and the page asks
     Object.assign(page, values);
@@ -134,6 +144,13 @@ async function open({ jobs = [], songs = [], stored = {}, first = { jobs, songs 
   };
   page.rows = list => page.$(list).children;
   page.names = list => page.rows(list).filter(row => !row.hidden).map(row => row.querySelector("h2").textContent);
+  page.reasons = () => page.rows("jobs").map(row => row.querySelector(".facts").children[0].textContent);
+  page.press = async (name, label) => {
+    const button = page.rows("jobs").find(row => row.querySelector("h2").textContent === name).querySelector("button");
+    assert.deepEqual([button.textContent, button.hidden], [label, false]);
+    button.click();
+    await settle();
+  };
   page.said = () => page.writes.filter(([id, text]) => ["told", "message"].includes(id) && text).map(([, text]) => text);
   page.choose = async (...files) => { Object.assign(page.$("files"), { files, value: "C:\\fakepath" }); page.$("files").fire("change"); await settle(); };
   page.drop = async (...items) => {
@@ -227,6 +244,11 @@ test("rows under the pointer stay where they are when something above them goes"
   const row = page.pointed = page.rows("songs")[1], top = row.getBoundingClientRect().top;
   await page.poll({ jobs: [job("1", "a.mp3")] });
   assert.equal(row.getBoundingClientRect().top, top);
+  await page.poll({ jobs: [job("1", "a.mp3"), job("3", "c.mp3", "waiting"), job("4", "d.mp3", "waiting")] });
+  page.rows("jobs")[0].querySelector("button").focus();        // above what goes, so not what holds the page
+  const now = row.getBoundingClientRect().top;
+  await page.poll({ jobs: [job("1", "a.mp3"), job("4", "d.mp3", "waiting")] });
+  assert.equal(row.getBoundingClientRect().top, now);
 });
 
 test("asks every second while there are jobs, rarely otherwise, and never while hidden", async () => {
@@ -256,21 +278,27 @@ test("steps are told once, not every second", async () => {
   for (const seconds of [1, 2]) await page.poll({ jobs: [job("1", "a.mp3", "running", { seconds }), job("2", "b.mp3", "waiting")] });
   assert.deepEqual(page.said(), []);
   for (const seconds of [3, 4]) await page.poll({ jobs: [job("1", "a.mp3", "running", { seconds, step: "Finding beats..." })] });
-  assert.deepEqual(page.said(), ["a.mp3: Finding beats..."]);
+  assert.deepEqual(page.said(), ["a.mp3: Finding beats"]);
   for (const _ of [1, 2]) await page.poll({ jobs: [job("1", "a.mp3", "failed", { error: "the disk may be full" })] });
   assert.deepEqual(page.said().slice(1), ["a.mp3: the disk may be full"]);
 });
 
 test("a stopped app is said, and a new start loads the page again", async () => {
   const page = await open({ jobs: [job("1", "a.mp3")], songs: [song("Old")] });
-  page.answer = () => { throw new TypeError("Failed to fetch"); };
+  page.answer = gone;
   await page.poll();
   await page.poll();
   assert.match(page.$("message").textContent, /app was stopped.*uv run chordout --app/s);
-  assert.equal(page.said().length, 1);
-  assert.deepEqual([page.names("jobs"), page.names("songs")], [[], ["Old"]]);
+  assert.equal(page.said().filter(text => /app was stopped/.test(text)).length, 1);
+  assert.deepEqual([page.names("jobs"), page.names("songs")], [["a.mp3"], ["Old"]]);
+  assert.match(page.reasons()[0], /Probably not finished/);
+  await page.drop("some text");
+  assert.match(page.$("message").textContent, /app was stopped.*not a file/s);
+  page.writes.length = 0;
+  await page.choose(file("b.mp3"));
+  assert.ok(page.writes.every(([id, text]) => id !== "message" || /app was stopped/.test(text)));
   assert.equal([...page.timers.values()][0].delay, 1000);
-  page.answer = () => [403, { error: "this page is from an earlier start of the app; reload it" }];
+  page.answer = old;
   await page.poll();
   assert.equal(page.reloads, 1);
 });
@@ -286,6 +314,124 @@ test("the app's own trouble is shown until it is over", async () => {
   assert.equal(page.$("message").textContent, "");
 });
 
+test("after a new start, what was not finished or added is still there with the reason, until it is dismissed", async () => {
+  const stored = {};
+  const page = await open({ stored, jobs: [job("1", "done v1.mp3"), job("2", "half.mp3", "waiting"), job("3", "bad.mp3", "failed", { error: "bad.mp3 is silent" })] });
+  await page.drop({ name: "Album", folder: true });
+  page.answer = gone;
+  await page.choose(file("unsent.mp3"));
+  await page.poll();
+  const songs = [song("done v1")];
+  const next = await open({ stored, run: "2nd", songs });
+  assert.deepEqual(next.names("jobs"), ["unsent.mp3", "Album", "bad.mp3", "half.mp3"]);
+  const [unsent, album, bad, half] = next.reasons();
+  assert.match(unsent, /before this song was added. Add it again/);
+  assert.match(album, /folder/);
+  assert.equal(bad, "bad.mp3 is silent");
+  assert.match(half, /stopped before this song was finished. Add it again/);
+  assert.ok(!JSON.stringify(stored).includes("the-secret"));       // the page of a song can read it
+  for (const name of ["Album", "bad.mp3"]) await next.press(name, "Dismiss");
+  await next.choose(file("half.mp3"));       // added again, so the old row is no longer needed
+  assert.deepEqual(next.names("jobs"), ["unsent.mp3", "half.mp3"]);
+  assert.deepEqual((await open({ stored, run: "2nd", songs, jobs: next.jobs })).names("jobs"), ["unsent.mp3", "half.mp3"]);
+});
+
+test("a quick new start that the page didn't notice loses no names either", async () => {
+  const stored = {}, page = await open({ stored, jobs: [job("1", "a.mp3")] });
+  page.answer = method => method === "PUT" ? old() : null;
+  await page.choose(file("b.mp3"), file("c.mp3"));
+  page.answer = old;
+  await page.poll();
+  assert.equal(page.reloads, 1);
+  const next = await open({ stored, run: "2nd" });
+  assert.deepEqual(next.names("jobs"), ["c.mp3", "b.mp3", "a.mp3"]);
+  assert.match(next.reasons()[1], /before this song was added/);
+});
+
+test("a new start doesn't load the page again while files are still being sent", async () => {
+  const page = await open({ jobs: [job("1", "a.mp3")] });
+  let free;
+  page.answer = method => method === "PUT" ? new Promise(done => { free = () => done(old()); }) : old();
+  await page.choose(file("b.mp3"));
+  await page.poll();
+  assert.equal(page.reloads, 0);
+  free();
+  await settle();
+  assert.equal(page.reloads, 1);
+});
+
+test("an app that only didn't answer once gets its jobs back", async () => {
+  const page = await open({ jobs: [job("1", "a.mp3")] });
+  page.answer = gone;
+  await page.poll();
+  page.answer = null;
+  await page.poll();
+  assert.deepEqual(page.reasons(), ["Separating the voice..."]);
+});
+
+test("refused files are still there after opening a song and coming back", async () => {
+  const stored = {}, songs = [song("Old")];
+  const page = await open({ stored, songs, jobs: [job("1", "a.mp3"), job("2", "bad.mp3", "failed", { error: "no" })] });
+  page.answer = method => method === "PUT" ? [422, { error: "can't read notes.txt as audio" }] : null;
+  await page.choose(file("notes.txt"));
+  const back = await open({ stored, songs: [song("a"), ...songs] });    // a is finished, and bad.mp3 dismissed elsewhere
+  assert.deepEqual([back.names("jobs"), back.reasons()], [["notes.txt"], ["can't read notes.txt as audio"]]);
+  await back.press("notes.txt", "Dismiss");
+  assert.deepEqual((await open({ stored, songs })).names("jobs"), []);
+});
+
+test("files on their way when the page was left are found again or said to be missing", async () => {
+  const stored = {}, page = await open({ stored, songs: [song("there")] });
+  page.answer = method => method === "PUT" ? new Promise(() => {}) : null;
+  await page.choose(...["not now.mp3", "cafe\u0301.mp3", "done.mp3", "there.mp3", "c.mp3"].map(name => file(name)));
+  page.rows("jobs").at(-1).querySelector("button").click();     // the one being sent
+  await settle();
+  const back = await open({ stored, songs: [song("done"), song("there")], jobs: [job("1", "caf\u00e9.mp3", "waiting")] });
+  assert.deepEqual(back.names("jobs"), ["c.mp3", "there.mp3", "caf\u00e9.mp3"]);
+  assert.match(back.reasons()[0], /before this song was added/);
+});
+
+test("blocked or damaged storage doesn't break the page", async () => {
+  const saved = {}, page = await open({ stored: saved });
+  await page.drop({ name: "Album", folder: true });
+  const [key] = Object.keys(saved).filter(key => saved[key].includes("Album"));
+  for (const stored of [null, ...["{", "null", "7", "{}", '[null, 1, {"name": 5}, {}]'].map(text => ({ [key]: text }))]) {
+    const page = await open({ stored, songs: [song("Old")] });
+    assert.deepEqual([page.names("jobs"), page.names("songs")], [[], ["Old"]]);
+    await page.drop({ name: "Album", folder: true });
+    assert.deepEqual(page.names("jobs"), ["Album"]);
+  }
+});
+
+test("an unreadable songs folder is not called empty", async () => {
+  let told;
+  const page = await open({ first: null, answer: () => new Promise(done => { told = done; }) });
+  const claims = () => ["empty", "count", "search"].filter(id => !page.$(id).hidden);
+  assert.deepEqual(claims(), []);
+  page.answer = () => [500, { error: "can't read the songs folder" }];
+  told(page.answer());
+  await settle();
+  assert.deepEqual([page.$("message").textContent, claims()], ["can't read the songs folder", []]);
+  await page.drop({ name: "Album", folder: true });
+  await page.press("Album", "Dismiss");
+  assert.deepEqual(claims(), []);
+  page.answer = null;
+  await page.poll();
+  assert.deepEqual(claims(), ["empty"]);
+  page.answer = () => [500, { error: "can't read the songs folder" }];
+  await page.poll();
+  assert.deepEqual(claims(), []);
+});
+
+test("many files are told in a few words", async () => {
+  const page = await open();
+  page.answer = method => method === "PUT" ? new Promise(() => {}) : null;
+  await page.choose(...Array.from({ length: 11 }, (_, i) => file(`${i}.mp3`)));
+  assert.deepEqual(page.said(), ["Adding 11 files"]);
+  await page.drop(...Array.from({ length: 5 }, (_, i) => ({ name: `Album ${i}`, folder: true })));
+  assert.deepEqual(page.said().slice(1), ["5 files were not added"]);
+});
+
 test("a page that could not list the songs doesn't call the library empty", async () => {
   const page = await open({ first: null, songs: [song("Old")] });
   assert.deepEqual(page.names("songs"), ["Old"]);
@@ -297,7 +443,9 @@ test("chosen files are added one after the other, and can be chosen again", asyn
   let free;
   page.answer = method => method === "PUT" && !free ? new Promise(done => { free = () => done([201, page.accept("a #1.mp3")]); }) : null;
   const files = [{ name: "a #1.mp3", size: 5 }, { name: "b.mp3", size: 5 }];
+  page.window.scrollY = 500;
   await page.choose(...files);
+  assert.equal(page.window.scrollY, 0);
   const puts = () => page.asked.filter(({ method }) => method === "PUT");
   assert.deepEqual(page.names("jobs"), ["b.mp3", "a #1.mp3"]);
   assert.equal(page.rows("jobs")[1].querySelector(".facts").children[0].textContent, "Adding...");
@@ -328,11 +476,43 @@ test("a refused file says why beside its name until it is dismissed, and the oth
   assert.ok(!page.asked.some(({ method }) => method === "DELETE"));
 });
 
-test("a file that can't be sent says so", async () => {
+test("a file that can't be sent says whether the file or the app is the reason", async () => {
   const page = await open();
-  page.answer = method => { if (method === "PUT") throw new TypeError("Failed to fetch"); };
-  await page.choose({ name: "gone.mp3", size: 5 });
-  assert.match(page.rows("jobs")[0].textContent, /could not be added/);
+  page.answer = method => method === "PUT" ? gone() : null;
+  await page.choose(file("moved.mp3", { slice: () => ({ arrayBuffer: async () => { throw new Error("NotReadableError"); } }) }), file("b.mp3"));
+  const [app, moved] = page.reasons();
+  assert.match(moved, /can't be read.*still there/);
+  assert.match(app, /closed before this song was added. Add it again/);
+  page.answer = method => method === "PUT" ? [503, { error: "the app is stopping" }] : null;
+  await page.choose(file("c.mp3"));
+  assert.match(page.reasons()[0], /closed before this song was added. Add it again/);
+});
+
+test("an accepted file is in line at once, before the app is asked again", async () => {
+  const page = await open();
+  page.answer = method => method === "GET" ? new Promise(() => {}) : null;
+  await page.choose(file("a.mp3"));
+  assert.deepEqual(page.reasons(), ["Waiting, next in line"]);
+});
+
+test("files that are not in line yet can be cancelled", async () => {
+  const page = await open();
+  const free = [], deleted = () => page.asked.filter(({ method }) => method === "DELETE").map(({ address }) => address);
+  page.answer = (method, address) => method === "PUT" ? new Promise(done => free.push(done)) : null;
+  await page.choose(file("a.mp3"), file("b.mp3"), file("c.mp3"), file("d.mp3"));
+  await page.press("b.mp3", "Cancel");         // not sent yet
+  assert.deepEqual(page.names("jobs"), ["d.mp3", "c.mp3", "a.mp3"]);
+  await page.press("a.mp3", "Cancel");         // the app may already have it, so its answer counts
+  assert.equal(page.reasons()[2], "Cancelling...");
+  assert.equal(page.window.fire("beforeunload").prevented, true);
+  free[0]([201, job("7", "a.mp3", "waiting")]);
+  await settle();
+  assert.deepEqual([deleted(), page.names("jobs")], [["/jobs/7"], ["d.mp3", "c.mp3"]]);
+  assert.deepEqual(page.asked.filter(({ method }) => method === "PUT").map(({ address }) => address), ["/songs?name=a.mp3", "/songs?name=c.mp3"]);
+  await page.press("c.mp3", "Cancel");
+  free[1]([422, { error: "can't read c.mp3 as audio" }]);
+  await settle();
+  assert.deepEqual([deleted().length, page.names("jobs")], [1, ["d.mp3"]]);
 });
 
 test("cancel asks the app and shows the result", async () => {
@@ -369,6 +549,9 @@ test("files dropped anywhere are added; folders and other things say so", async 
   page.window.fire("dragleave", { target: cover });
   assert.ok(cover.hidden);
   assert.ok(page.window.fire("dragover", { dataTransfer: { types: ["text/plain"] } }).prevented && cover.hidden);
+  page.window.fire("dragover", files);
+  page.window.fire("pointermove");
+  assert.ok(cover.hidden);
   page.window.fire("dragover", files);
   const event = await page.drop({ name: "a.mp3", size: 5 }, { name: "Album", folder: true });
   assert.ok(event.prevented && cover.hidden);

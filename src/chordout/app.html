@@ -5,6 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="secret" content="{{secret}}">
+<meta name="run" content="{{run}}">
 <link rel="icon" href="data:,">
 <title>All songs</title>
 <style>
@@ -15,7 +16,7 @@ header { min-height: 3.75rem; }     /* the same without songs */
 .add { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: 1rem; border: 1px dashed var(--line); border-radius: .4rem; }
 .add h2 { font-size: 1rem; }
 .add p { flex-basis: 100%; }
-#message { min-height: 1.4rem; margin-block: .6rem; color: var(--ink); overflow-wrap: anywhere; }
+#message { min-height: 1.4rem; margin-block: .6rem; color: var(--ink); overflow-wrap: anywhere; white-space: pre-line; }
 #told { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 /* A job is as high as a song, so a finished one takes its place and nothing moves. */
 #jobs { border: 0; }
@@ -58,13 +59,28 @@ li:focus-visible { outline-offset: -3px; }
 const $ = id => document.getElementById(id);
 const headers = { "X-Chordout": document.querySelector("meta[name=secret]").content };
 const STOPPED = "The app was stopped, and songs that were not finished have to be added again. "
-  + "To start it, run this in Terminal, in the chordout project folder: uv run chordout --app (and your own folder, if you gave one)";
+  + "To start it, run this in Terminal, in the chordout project folder: uv run chordout --app (and your own folder, if you gave one).";
+const UNSURE = "Probably not finished. This page finds out when the app runs again.";
+const UNFINISHED = "The app was stopped before this song was finished. Add it again.";
+const NOT_ADDED = "The app or this page was closed before this song was added. Add it again.";
+const RUN = document.querySelector("meta[name=run]").content;      // another one after each start of the app
 const LARGEST = {{largest}};    // bytes; the server hangs up on more
-const SEARCH = "chordout-search";       // its name in the browser's storage
+const SEARCH = "chordout-search", FILES = "chordout-files";     // their names in the browser's storage
 let state = { jobs: [], songs: [] };    // as the app last told
-let files = [];         // on their way to the app, or refused by it; they look like its jobs
-let trouble = "", listed = "", timer, turn = 0, added = 0;
-let known = null;       // the songs and steps shown before, to tell what is new
+let heard = false;      // whether it ever did
+// On their way to the app, refused by it, or lost when it stopped; they look like its jobs. `lost` ones go when the app
+// has them after all. `run` is the start of the app that had one in line. `there`: a song had that name before.
+let files = [];
+let trouble = "", note = "", listed = "", timer, turn = 0, added = 0;
+let steps = new Map(), folders = null;      // shown before, to tell what is new
+
+const stem = name => name.normalize().replace(/\.[^.]*$/, "");
+
+/** Trouble stays until it is over, whatever else there is to say. */
+function say(text) {
+  note = text;
+  put($("message"), [trouble, note].filter(Boolean).join("\n"));
+}
 
 function put(element, text) {
   if (element.textContent !== text) element.textContent = text;
@@ -93,7 +109,6 @@ function fillJob(row, job) {
   time.hidden = job.state !== "running";
   put(button, failed ? "Dismiss" : "Cancel");
   button.setAttribute("aria-label", `${button.textContent} ${job.name}`);
-  button.hidden = job.state === "adding";
   button.onclick = () => remove(job);
 }
 
@@ -119,8 +134,8 @@ function render(still) {
   let place = 0;
   const jobs = [...state.jobs, ...files].map(job => job.state === "waiting" ? { ...job, place: ++place } : job);
   // For a moment a finished song is also still a job.
-  const busy = new Set(jobs.filter(job => job.state === "running").map(job => job.name.replace(/\.[^.]*$/, "")));
-  const songs = state.songs.filter(song => !busy.has(song.folder));
+  const busy = new Set(jobs.filter(job => job.state === "running").map(job => stem(job.name)));
+  const songs = state.songs.filter(song => !busy.has(song.folder.normalize()));
   // Newest first, like the songs, so the one that finishes is next to them.
   sync($("jobs"), jobs.toReversed(), job => job.id, "job", fillJob);
   if (JSON.stringify(songs) !== listed) {
@@ -129,7 +144,7 @@ function render(still) {
     filter();
   }
   search.hidden = $("count").hidden = !songs.length;
-  $("empty").hidden = !!(songs.length || jobs.length);
+  $("empty").hidden = !!(!heard || trouble || songs.length || jobs.length);
 
   if (focused && !focused.isConnected) {
     const rows = visibleRows(), last = before.slice(0, before.indexOf(focused)).findLast(row => row.isConnected);
@@ -139,14 +154,51 @@ function render(still) {
   }
   if (anchor && anchor.isConnected) scrollBy(0, anchor.getBoundingClientRect().top - top);
 
-  const steps = new Map(jobs.map(job => [job.id, job.error || job.step]));
-  if (known) {
-    const news = jobs.filter(job => steps.get(job.id) && steps.get(job.id) !== known.steps.get(job.id));
-    if (news.length) $("told").textContent = news.map(job => `${job.name}: ${steps.get(job.id)}`).join(". ");
-    const ready = songs.filter(song => !known.folders.has(song.folder));
-    if (ready.length) $("message").textContent = ready.map(song => `${song.title} is ready.`).join(" ");
+  const news = jobs.filter(job => (job.error || job.step) && (job.error || job.step) !== steps.get(job.id));
+  steps = new Map(jobs.map(job => [job.id, job.error || job.step]));
+  if (news.length) $("told").textContent = summary(news);
+  if (heard) {
+    const ready = songs.filter(song => folders && !folders.has(song.folder));
+    if (ready.length) say(ready.map(song => `${song.title} is ready.`).join(" "));
+    folders = new Set(songs.map(song => song.folder));
   }
-  known = { steps, folders: new Set(songs.map(song => song.folder)) };
+  keep();
+}
+
+/** For a screen reader. */
+function summary(news) {
+  const sent = news.filter(job => job.state === "adding"), failed = news.filter(job => job.state === "failed");
+  const parts = [];
+  if (sent.length > 3) parts.push(`Adding ${sent.length} files`);
+  if (failed.length > 3) parts.push(`${failed.length} files were not added`);
+  for (const job of news) {
+    if ((job.state === "adding" ? sent : failed).length <= 3) parts.push(`${job.name}: ${steps.get(job.id).replace(/\.+$/, "")}`);
+  }
+  return parts.join(". ");
+}
+
+/** Remember the line for when this page is opened again. The secret must not go here: the page of a song can read it. */
+function keep() {
+  const line = [...state.jobs.map(job => ({ ...job, run: RUN })), ...files.filter(file => file.step !== CANCELLING)];
+  try { sessionStorage.setItem(FILES, JSON.stringify(line)); } catch { /* storage is off */ }
+}
+
+/** A job or file of which only this page still knows. */
+const lose = ({ name, error, run, lost, there }) => ({
+  id: `file ${++added}`, name, state: "failed", step: "", seconds: 0, error: String(error || UNSURE), run, there, lost: lost || !error,
+});
+
+/** Take over what the app tells, and drop or explain the lost files. */
+function hear(told) {
+  state = told;
+  heard = true;
+  const line = new Set(state.jobs.map(job => stem(job.name))), done = new Set(state.songs.map(song => song.folder.normalize()));
+  files = files.filter(file => {
+    if (file.run === RUN) return false;         // it was in line, and the app knows how it went
+    if (!file.lost) return true;
+    file.error = file.run ? UNFINISHED : NOT_ADDED;
+    return !line.has(stem(file.name)) && (file.there || !done.has(stem(file.name)));
+  });
 }
 
 async function refresh() {
@@ -160,13 +212,16 @@ async function refresh() {
     if (!answer.ok) now = told.error;
   } catch { now = STOPPED; }
   if (mine !== turn) return;
-  if (!now) state = told;
-  if (now === STOPPED) state.jobs = [];
-  if (now !== trouble) {
-    if (now || $("message").textContent === trouble) $("message").textContent = now;
-    trouble = now;
+  if (!now) hear(told);
+  if (now === STOPPED) {
+    files = [...state.jobs.map(job => lose({ ...job, run: RUN })), ...files];
+    state.jobs = [];
   }
-  if (known || !now) render(true);
+  if (now !== trouble) {
+    trouble = now;
+    say("");
+  }
+  render(true);
   if (!document.hidden) timer = setTimeout(refresh, trouble || state.jobs.some(job => job.state !== "failed") ? 1000 : 10000);
 }
 
@@ -174,7 +229,8 @@ const adding = () => files.some(file => file.state === "adding");
 
 async function remove(job) {
   if (files.includes(job)) {
-    files = files.filter(file => file !== job);
+    if (job.sending) job.step = CANCELLING;     // the app may have it already, so its answer decides
+    else files = files.filter(file => file !== job);
     render();
   } else {
     await fetch(`/jobs/${job.id}`, { method: "DELETE", headers }).catch(() => {});      // refresh says it
@@ -182,14 +238,16 @@ async function remove(job) {
   }
 }
 
+const CANCELLING = "Cancelling...";
 let sending = Promise.resolve();
 /** `chosen` holds files, and folders as { name, folder: true }. */
 function add(chosen) {
-  if (!trouble) $("message").textContent = "";
+  say("");
   for (const file of chosen) {
     const error = file.folder ? "This is a folder. Drop the songs inside it instead."
       : file.size > LARGEST ? "This file is larger than 1 GB." : "";
-    const job = { id: `file ${++added}`, name: file.name, state: error ? "failed" : "adding", step: error ? "" : "Adding...", error, seconds: 0 };
+    const job = { id: `file ${++added}`, name: file.name, state: error ? "failed" : "adding", step: error ? "" : "Adding...", error, seconds: 0,
+      there: state.songs.some(song => song.folder.normalize() === stem(file.name)) };
     files.push(job);
     if (!error) sending = sending.then(() => send(file, job));
   }
@@ -198,17 +256,26 @@ function add(chosen) {
 }
 
 async function send(file, job) {
+  if (!files.includes(job)) return;     // cancelled
+  job.sending = true;
+  let told;
   try {
     const answer = await fetch(`/songs?name=${encodeURIComponent(file.name)}`, { method: "PUT", headers, body: file });
-    const told = await answer.json();
-    if (answer.ok) {
-      files = files.filter(other => other !== job);
-      if (!state.jobs.some(other => other.id === told.id)) state.jobs.push(told);
-    } else job.error = told.error;
-  } catch { job.error = "This file could not be added. Check that it is still there, and add it again."; }
-  if (job.error) [job.state, job.step] = ["failed", ""];
+    told = await answer.json();
+    if (answer.status === 403 || answer.status === 503) [job.error, job.lost] = [NOT_ADDED, true];      // started again, or stopping
+    else if (!answer.ok) job.error = told.error;
+  } catch {
+    // The browser gives no reason, so see if the file is the reason.
+    await file.slice(0, 1).arrayBuffer().then(() => { [job.error, job.lost] = [NOT_ADDED, true]; },
+      () => { job.error = "This file can't be read. Check that it is still there and that you may open it, and add it again."; });
+  }
+  const cancelled = job.step === CANCELLING;
+  if (!job.error || cancelled) files = files.filter(other => other !== job);
+  if (!job.error && !state.jobs.some(other => other.id === told.id)) state.jobs.push(cancelled ? { ...told, step: CANCELLING } : told);
+  [job.state, job.step, job.sending] = ["failed", "", false];
   render(true);
-  refresh();
+  if (cancelled && !job.error) remove(told);
+  else refresh();
 }
 
 $("choose").addEventListener("click", () => $("files").click());
@@ -233,7 +300,7 @@ addEventListener("drop", event => {
     const file = item.getAsFile();
     return item.webkitGetAsEntry()?.isDirectory ? { name: file.name, folder: true } : file;
   }));
-  else $("message").textContent = "That is not a file. Drop the file of a song, such as an MP3.";
+  else say("That is not a file. Drop the file of a song, such as an MP3.");
 });
 
 addEventListener("beforeunload", event => { if (adding()) event.preventDefault(); });   // those would be lost
@@ -243,11 +310,13 @@ try { search.value = sessionStorage.getItem(SEARCH) ?? ""; } catch { /* storage 
 search.addEventListener("input", () => {
   try { sessionStorage.setItem(SEARCH, search.value); } catch { /* storage is off */ }
 });
+try {
+  files = JSON.parse(sessionStorage.getItem(FILES)).filter(file => typeof file?.name === "string").map(lose);
+} catch { /* storage is off, empty or damaged */ }
 const first = JSON.parse($("state").textContent);
-if (first) {
-  state = first;
-  render();
-}
+if (first) hear(first);
+steps = new Map([...state.jobs, ...files].map(job => [job.id, job.error || job.step]));       // nothing is news yet
+render();
 refresh();
 </script>
 </body>

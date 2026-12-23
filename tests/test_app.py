@@ -575,6 +575,8 @@ def test_the_page_holds_the_secret_and_no_other_answer_does(client):
         assert client.headers["Cross-Origin-Opener-Policy"] == "same-origin"
         assert client.headers["Cache-Control"] == "no-store"
         assert b"connect-src 'self'" in page
+        # The page keeps this where a song page can read it.
+        assert len(run := re.search(rb'name="run" content="(\w+)"', page)[1]) >= 16 and run not in client.secret.encode()
     assert client.secret not in json.dumps(client.ask("GET", "/state", secret=False)[1])
     assert "Access-Control-Allow-Origin" not in client.headers
 

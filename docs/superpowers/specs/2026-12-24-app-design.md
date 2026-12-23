@@ -39,14 +39,16 @@ The browser opens the app; Ctrl-C in Terminal stops it.
     |  Drop songs here, or [Choose files]                           |
     |  MP3, WAV, FLAC or OGG, up to 7 minutes                       |
     +---------------------------------------------------------------+
+    Bad File            can't read Bad File as audio...       [Dismiss]
+    Another Song        Waiting, next in line                  [Cancel]
     New Song            Recognising chords...  0:24            [Cancel]
-    Another Song        Waiting                                [Cancel]
-    Bad File            Can't read this as audio...           [Dismiss]
     -----------------------------------------------------------------
     cinderella          Singing and chords   Key: E minor   3:16
     canon-in-d          Piano, two hands     Key: D         ...
 
 - Several files can be added at once; they wait in line and run one at a time.
+- The running song is at the bottom of the line, next to the finished ones, so that it takes its place among them and nothing moves under the pointer.
+- What was refused, failed or cut off by a stop stays on the page with its name and the reason until it is dismissed, also after a new start or a visit to the player.
 - A finished song joins the top of the list without a reload. It doesn't open by itself **(call)**: the user may be playing another one.
 - A song whose name is taken is refused with a clear line, never overwritten **(call)**.
 - Reloading or closing the page changes nothing: the conversion runs in the command. Stopping the command stops the conversion and leaves no half-made song.
