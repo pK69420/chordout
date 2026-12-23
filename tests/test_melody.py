@@ -31,6 +31,33 @@ def test_vibrato_is_one_note():
     assert [n.midi for n in frames_to_notes(f0, t)] == [69]
 
 
+def sung(midi):   # a pitch curve at pyin's frame spacing
+    return frames_to_notes(librosa.midi_to_hz(midi), np.arange(len(midi)) * HOP)
+
+
+TWO_SECONDS = np.arange(86) * HOP
+
+
+@pytest.mark.parametrize("centre, depth", [(69.5, .2), (69.5, .4), (69.4, .4)])
+def test_off_centre_vibrato_is_one_note(centre, depth):
+    notes = sung(centre + depth * np.sin(2 * np.pi * 5.5 * TWO_SECONDS))
+    assert len(notes) == 1
+    assert notes[0].midi in (69, 70)
+    assert notes[0].end - notes[0].start > 1.8
+
+
+def test_off_centre_jitter_is_one_note():
+    notes = sung(69.5 + .1 * np.random.default_rng(0).standard_normal(len(TWO_SECONDS)))
+    assert len(notes) == 1
+    assert notes[0].end - notes[0].start > 1.8
+
+
+def test_semitone_step_splits():
+    notes = sung(np.repeat([60., 61.], 30))
+    assert [n.midi for n in notes] == [60, 61]
+    assert notes[1].start == pytest.approx(30 * HOP, abs=.03)
+
+
 def test_blip_is_dropped():
     assert notes_from((None, .3), (72, .04), (None, .3)) == []
 

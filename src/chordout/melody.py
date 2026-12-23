@@ -10,6 +10,7 @@ from chordout.song import Note
 
 SMOOTH = 0.15  # median window, wide enough to flatten vibrato
 SHORTEST = 0.1
+HOLD = 0.75  # semitones; over half, so a pitch between two keys doesn't flip between them
 PITCH_SR = 22050
 
 
@@ -26,7 +27,12 @@ def frames_to_notes(f0: np.ndarray, times: np.ndarray) -> list[Note]:
         if voiced[run[0]]:
             padded = np.pad(midi[run], half, mode="edge")
             windows = np.lib.stride_tricks.sliding_window_view(padded, 2 * half + 1)
-            pitch[run] = np.round(np.median(windows, axis=1))
+            smooth = np.median(windows, axis=1)
+            held = round(smooth[0])
+            for i, value in zip(run, smooth):
+                if abs(value - held) > HOLD:
+                    held = round(value)
+                pitch[i] = held
     edges = [0, *(np.flatnonzero(np.diff(pitch)) + 1), len(pitch)]
     at = [*times.tolist(), float(times[-1]) + step]
     return [
