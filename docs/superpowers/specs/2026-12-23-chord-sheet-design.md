@@ -19,7 +19,7 @@ Working assumption, offered to the user and not corrected: it is for learning an
 
 - Live transcription, sorting notes by instrument, sheet music for anything but the sung melody, chords and piano pieces.
 - Finding verses and choruses automatically. A section is any run of bars the user picks **(call)**.
-- Loading an MP3 from inside the app. The command does the conversion and the app opens the result **(call)**. This is the next feature, with a design of its own.
+- Loading an MP3 from inside the app. The command does the conversion and the app opens the result **(call)**. The app that does this has its own design, `2026-12-24-app-design.md`.
 - Two more sound choices, asked for by the user for later: the transcribed melody on piano over the original backing track, and the original voice over the transcribed chords on piano. The user hasn't confirmed this reading yet.
 - Lyrics, harmonies or backing vocals as separate lines, training our own models.
 
