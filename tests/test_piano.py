@@ -1,4 +1,8 @@
-from chordout.piano import snap_hands, split_hands
+import time
+
+import pytest
+
+from chordout.piano import _delay, snap_hands, split_hands
 from chordout.song import Note
 
 BEATS = [float(i) for i in range(16)]       # at 60 BPM
@@ -95,6 +99,69 @@ def test_a_hand_plays_two_lines_at_most():      # more can't be written or read
     assert sorted(times(left)) == [(0, .5), (0, .5), (0, 3), (.5, 1)]
 
 
-def test_the_two_hands_share_no_time_or_note():
-    right, left = snapped([Note(0, 1, 60), Note(.01, 1, 60)])
-    assert pitches(right) == [60] and left == []
+def test_a_note_struck_twice_at_once_is_written_once():
+    right, _ = snapped([Note(0, 1, 60), Note(.01, 1, 60)])
+    assert pitches(right) == [60]
+
+
+def test_the_two_hands_never_strike_the_same_key_at_once():
+    right, left = snapped([Note(0, 1, 60), Note(1, 2, 64)], [Note(.01, 1, 60), Note(1, 2, 48)])
+    assert (pitches(right), pitches(left)) == ([60, 64], [48])
+
+
+def test_a_quarter_note_tune_is_held_over_quicker_notes_in_the_same_hand():
+    for parts in (2, 4):
+        tune = [Note(i, i + .95, 76 + i % 3) for i in range(4)]
+        inner = [Note(i / parts, (i + .9) / parts, 60 + i % 4) for i in range(4 * parts) if i % parts]
+        right, left = snapped(tune + inner), snapped([], [Note(n.start, n.end, 108 - n.midi) for n in tune + inner])
+        for hand, outer in ((right[0], range(76, 79)), (left[1], range(30, 33))):
+            assert [(n.start, n.end) for n in hand if n.midi in outer] == [(i, i + 1) for i in range(4)]
+            assert {n.end - n.start for n in hand if n.midi not in outer} == {1 / parts}
+
+
+def test_fingers_that_overlap_inside_a_hand_hold_nothing():
+    inner = [Note(i / 2, i / 2 + .95, midi) for i, midi in enumerate([48, 55, 52, 60, 57, 64])]
+    _, left = snapped([], [Note(0, 3, 40), *inner])
+    assert [(n.start, n.end) for n in left if n.midi > 40][:5] == [(i / 2, i / 2 + .5) for i in range(5)]
+
+
+def test_no_note_is_left_without_length():
+    # Between beats that are no round numbers, half a beat can be a hair after the note that starts on it.
+    beats = [.06 + i * .61 for i in range(40)]
+    for beat in range(38):
+        for part in (.25, .5, .75):
+            start = beats[beat] + part * .61
+            right, _ = snapped([Note(start, start + .03, 72)], beats=beats)
+            assert right[0].end - right[0].start > .06, (beat, part)
+    after, _ = snapped([Note(17.95, 17.97, 72), Note(30.02, 30.05, 74)])     # beyond the last beat
+    assert all(note.end - note.start > .06 for note in after)
+
+
+@pytest.mark.parametrize("bpm", [60, 100, 140, 180, 220])
+@pytest.mark.parametrize("delay", [-.03, 0, .03, .058])
+def test_a_delay_is_found_at_any_tempo_where_beats_carry_the_music(bpm, delay):
+    beat = 60 / bpm
+    steps = [step for step in range(160) if step % 4 == 0 or step % 8 == 2 or step % 16 == 7]
+    notes = [Note(s * beat / 4 + delay + 1, s * beat / 4 + delay + 1.1, 72) for s in steps]
+    right, _ = snapped(notes, beats=[1 + i * beat for i in range(41)])
+    assert [round((note.start - 1) / beat * 4, 3) for note in right] == steps
+
+
+def test_a_delay_that_could_be_either_is_left_alone():
+    # Nothing but sixteenths: 58 ms late, or 49 ms early?
+    beat = 60 / 140
+    beats = [i * beat for i in range(40)]
+    assert _delay([i * beat / 4 + .058 for i in range(100)], beats) == 0
+
+
+def test_a_long_piece_is_quick():
+    notes = [Note(i / 4, i / 4 + .2, 60 + i % 13) for i in range(6000)]
+    began = time.perf_counter()
+    snapped(notes[::2], notes[1::2], beats=[float(i) for i in range(1501)])
+    assert time.perf_counter() - began < 5
+
+
+def test_a_quick_trill_keeps_its_notes():       # two of them can't be one chord
+    trill = [Note(1 + i * .045, 1.04 + i * .045, 72 + i % 2 * 2) for i in range(8)]
+    right, _ = snapped(trill)
+    assert sorted(pitches(right)) == [72] * 4 + [74] * 4

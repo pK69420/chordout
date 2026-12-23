@@ -1,4 +1,5 @@
 import re
+import tracemalloc
 from itertools import accumulate, pairwise
 
 import pytest
@@ -237,3 +238,23 @@ def test_a_short_note_after_the_last_beat_gets_a_bar():
 def test_notes_before_the_first_beat_get_beats(first, start, beats, downbeats):
     found = [first + i for i in range(4)]
     assert add_beats(found, [first], 4, [Note(start, start + .3, 60)]) == (beats, downbeats)
+
+
+# Long songs
+
+def test_a_long_line_needs_little_memory():
+    notes = [Note(i / 4 + .02 * (i % 3), i / 4 + .2, 60) for i in range(8000)]
+    tracemalloc.start()
+    out = snap(notes, [float(i) for i in range(2001)], list(range(0, 2000, 2)))
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert [note.start for note in out] == [i / 4 for i in range(8000)]
+    assert peak < 60e6
+
+
+def test_a_crowd_of_notes_is_spread_over_as_many_steps():
+    crowd = [Note(9 + i / 1000, 9.5, 60) for i in range(200)]
+    before = [Note(i / 4, i / 4 + .2, 60) for i in range(36)]
+    out = snapped([(n.start, n.end) for n in [*before, *crowd, Note(12, 13, 60), Note(40, 41, 60)]])
+    starts = [start for start, _ in out]
+    assert len(set(starts)) == 238 and starts == sorted(starts) and starts[-1] == 40

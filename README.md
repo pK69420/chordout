@@ -84,8 +84,10 @@ If nobody sings, the whole recording is written down as a piano piece with a rig
   With the piano, **Right hand** and **Left hand** turn each hand on or off, to practise one while the other plays.
 
 The hands are split at a pitch that moves with the music, so that neither hand has to reach too far. A note lasts
-until the next one in its hand if that comes within four beats, as it would be written. A note that clearly sounds on
-under later ones stays held, and a hand has at most two lines at once.
+until the next one in its hand if that comes within four beats, as it would be written. The tune at the top of the
+right hand and the bass at the bottom of the left stay held when they sound on over quicker notes. A note inside a hand
+stays held only if it sounds on for a full beat, because fingers often just overlap there. A hand has at most two
+lines at once; where the recording has more, the later ones are cut short.
 
 This is made for piano recordings. Other instruments, such as a guitar or a band without a singer, give only
 a rough piano version. If no notes are found, you get the chords only: slashes on the staff, and piano chords in the player.
@@ -110,8 +112,10 @@ If the folder already exists, chordout stops and leaves it alone.
 - In a piano piece, about 1 note in 100 is extra, often an octave above a real one. Where the hands come close or cross,
   notes can go to the wrong hand: about 1 in 100 on an easy piece, 1 in 15 on average in classical scores.
   Triplets in one hand against plain notes in the other come out wrong, and the pedal and loudness are not written.
+  If the notes are heard more than a tenth of a beat late (over 58 ms at 104 BPM), that is corrected only where
+  the beats clearly carry the most notes, and never beyond 100 ms or a quarter of a beat.
 - The key is one key for the whole song.
-- Silent files are refused.
+- Silent files are refused, and so are recordings shorter than a second.
 - The melody is an estimate too. Slides and ornaments can add short extra notes to the detailed
   version. The simple version can lose a quick note that was really meant.
 - A wrong high or low note can still slip in, and a real one that is short and unclear can be left out.

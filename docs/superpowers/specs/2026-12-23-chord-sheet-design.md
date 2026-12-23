@@ -133,8 +133,8 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
    - Some syllables are still missed and some notes cut in two; the user prefers extra notes to missing ones. A short real leap with an unsure pitch can be dropped, and a confident wrong one can stay.
    **Piano pieces:** without singing, `transkun` 2.0.1 (MIT licence, weights in the package) finds the notes of the whole recording. Our code does the rest:
    - Hands: a pitch divides them, and it moves with the music. Its path is chosen for the whole piece at once: away from the notes nearby, no hand reaching wider than 11 semitones, and moving little.
-   - Notes at most 50 ms apart are struck together and snap as one, in both hands. A constant delay against the beats is measured for each song and removed.
-   - A note lasts until the next in its hand if that is within 4 beats. One that sounds more than a beat into the next is held on purpose. More than two lines in a hand are cut to two, keeping the one that began first.
+   - Notes at most 50 ms apart are struck together and snap as one, in both hands. A constant delay against the beats is measured for each song and removed. Up to a tenth of a beat it is clear. A longer one, up to 100 ms and less than a quarter of a beat, is removed only if the beats and halves carry clearly more notes that way, because it looks the same as being early for the next sixteenth.
+   - A note lasts until the next in its hand if that is within 4 beats. The outer line, the top of the right hand or the bottom of the left, is held if it sounds 0.15 beat into the next note, and an inner note if it sounds a full beat into it. More than two lines in a hand are cut to two, keeping the one that began first.
    - Beats are added before the first and after the last one found where notes lie outside them, so every note is printed. The last bar is filled up.
 5. **Key:** correlate how long each note sounds in the recognised chords with major and minor key profiles. Used for the header and to choose sharps or flats (Bb rather than A#).
 6. **Layout (our code):** snap chord changes to the nearest beat. If two land on one beat, keep the one lasting longer. Translate labels such as `A:min9` to `Am9`, and slash degrees such as `C:maj/3` to `C/E`. No chord prints as `N.C.`.
@@ -150,7 +150,7 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
 
 ## When things go wrong
 
-- File missing, or not readable as audio: one-line error, nonzero exit, nothing written.
+- File missing, not readable as audio, silent, or shorter than a second: one-line error, nonzero exit, nothing written.
 - Output folder already exists: stop and say so, since the user may have corrected the sheet by hand.
 - A failure part-way: write results only after every step succeeds.
 - No singing found: write a piano piece, and say so. If that has no notes either, leave out the MIDI files and write the chords only.

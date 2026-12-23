@@ -252,6 +252,15 @@ def test_silent_audio_is_refused_quietly(tmp_path, capsys, recwarn, seconds, lev
     assert list(tmp_path.iterdir()) == [quiet]
 
 
+@pytest.mark.parametrize("seconds", [.001, .9])
+def test_a_scrap_of_audio_is_refused(tmp_path, capsys, seconds):     # some models fail on it
+    scrap = wav(tmp_path / "scrap.wav", seconds)
+    assert main([str(scrap)]) == 1
+    err = capsys.readouterr().err
+    assert "shorter than a second" in err and len(err.splitlines()) == 1
+    assert list(tmp_path.iterdir()) == [scrap]
+
+
 def test_models_finding_nothing_still_writes(tmp_path, no_models):
     tone = wav(tmp_path / "tone.wav")
     assert main([str(tone)]) == 0

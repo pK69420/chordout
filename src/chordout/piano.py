@@ -1,7 +1,7 @@
 """Piano notes to a part for each hand."""
 
-from bisect import bisect_right
-from itertools import pairwise
+from bisect import bisect_left, bisect_right
+from itertools import groupby, pairwise
 from statistics import median
 
 import numpy as np
@@ -25,7 +25,12 @@ MOVE = 1  # for each semitone since the last place
 OFF_CENTRE = .001  # for the square of the semitones from CENTRE
 CENTRE = 62
 
-HELD = 1  # beats; a note that sounds this far past the start of the next one of its hand is held on purpose
+# Beats; a note that sounds this far past the start of the next one in its hand is held on purpose. The tune at the
+# top of the right hand and the bass at the bottom of the left are held sooner: inside, fingers often just overlap.
+HELD_OUTSIDE = .15
+HELD_INSIDE = 1
+LATEST = .1  # seconds; no delay is longer
+SURELY = .1  # beats; a longer delay needs clearly more notes on the beats, or it could be a sixteenth's distance
 NEXT = 4  # beats; a note this close to the next one of its hand lasts until then
 
 
@@ -33,7 +38,9 @@ def _together(notes: list[Note]) -> list[list[Note]]:
     """Notes in order of start, in groups that are struck together."""
     groups: list[list[Note]] = []
     for note in notes:
-        if groups and note.start - groups[-1][-1].start <= SAME and note.start - groups[-1][0].start <= ROLL:
+        if (groups and note.start - groups[-1][-1].start <= SAME and note.start - groups[-1][0].start <= ROLL
+                # A key struck again soon after is a trill or a repeat; at once, it is the other hand.
+                and not any(n.midi == note.midi and note.start - n.start > SAME / 2 for n in groups[-1])):
             groups[-1].append(note)
         else:
             groups.append([note])
@@ -74,20 +81,36 @@ def split_hands(notes: list[Note]) -> Hands:
 
 
 def _delay(starts: list[float], beats: list[float]) -> float:
-    """How long after the beats the notes on them typically start."""
-    grid = np.array(beats)
-    off = np.array([start - grid[abs(grid - start).argmin()] for start in starts])
-    # Further away than this is a sixteenth beside the beat.
-    on_beat = off[abs(off) < np.median(np.diff(grid)) / 8]
-    return float(np.median(on_beat)) if len(on_beat) else 0.0
+    """How long after the beats the notes on them typically start, or 0 if that isn't clear."""
+    beat = float(np.median(np.diff(beats)))
+    after = np.interp(starts, beats, range(len(beats)))[:, None]
+
+    def off(parts: int, delays: np.ndarray) -> np.ndarray:
+        shifted = (after - delays) * parts
+        return (shifted - np.round(shifted)) / parts
+
+    farthest = min(LATEST / beat, .24)  # more than that, and half a beat early looks the same
+    delays = np.linspace(-farthest, farthest, 61)
+    # Most music has more notes on the beats, and then on the halves, than beside them.
+    fit = (np.exp(-(off(1, delays) / .04) ** 2) + np.exp(-(off(2, delays) / .04) ** 2)).sum(0)
+    delay = delays[fit.argmax()]
+    if abs(delay) > SURELY and fit[abs(delays - delay) > .125].max(initial=0) * 1.5 > fit.max():
+        # Late for its own step, or early for the next one? Only what is close can be trusted.
+        fit[abs(delays) > SURELY] = 0
+        delay = delays[fit.argmax()]
+        if abs(delay) > SURELY - .01:
+            return 0.0
+    near = off(1, np.array([delay]))
+    near = near[abs(near) < .06]
+    return float(delay + np.median(near)) * beat if len(near) else 0.0
 
 
 def _two_lines(hand: list[Note]) -> None:
-    """Shorten held notes where a hand would play more than two lines at once."""
-    starts = sorted({note.start for note in hand})
-    for start, following in pairwise([*starts, float("inf")]):
-        struck = [note for note in hand if note.start == start]
-        ringing = [note for note in hand if note.start < start < note.end]
+    """Shorten held notes where a hand, in order of start, would play more than two lines at once."""
+    ringing: list[Note] = []
+    for start, group in groupby(hand, key=lambda note: note.start):
+        struck = list(group)
+        ringing = [note for note in ringing if note.end > start]
         # The line that began first stays: usually the bass or a long melody note.
         lines = sorted({(note.start, -note.end) for note in ringing})
         for note in ringing:
@@ -98,6 +121,7 @@ def _two_lines(hand: list[Note]) -> None:
         for note in struck:
             if lines or note.end < longest:
                 note.end = shortest
+        ringing += struck
 
 
 def snap_hands(right: list[Note], left: list[Note], beats: list[float], edges: list[int]) -> Hands:
@@ -119,22 +143,38 @@ def snap_hands(right: list[Note], left: list[Note], beats: list[float], edges: l
     beat = median(b - a for a, b in pairwise(beats))
     halves = sorted({*beats, *((a + b) / 2 for a, b in pairwise(beats)), beats[-1] + beat})
 
-    def written(hand: list[Note]) -> list[Note]:
-        starts = sorted({places[id(note)] for note in hand})
-        out = {}
-        for note in hand:
-            start, end = places[id(note)], note.end - delay
-            following = next(iter(starts[bisect_right(starts, start):]), float("inf"))
-            if end > following + HELD * beat or following > start + NEXT * beat:
-                later = [time for time in (*starts, *halves) if time > start]
-                end = min(later, key=lambda time: abs(time - end), default=end)
-            else:
-                end = following
-            again = struck[note.midi]
-            end = min([end, *again[bisect_right(again, start):]])
-            out[start, note.midi] = Note(start, end, note.midi, (note.start, note.end))
-        hand = [out[key] for key in sorted(out)]
-        _two_lines(hand)
-        return hand
+    taken = set()  # a key that both hands strike at once is played by the right
 
-    return written(right), written(left)
+    def written(hand: list[Note], outward: int) -> list[Note]:
+        moments: dict[float, list[Note]] = {}
+        for note in hand:
+            moments.setdefault(places[id(note)], []).append(note)
+        starts = sorted(moments)
+        stops = sorted({*starts, *halves})
+        out = []
+        ringing: list[Note] = []
+        for start, following in pairwise([*starts, float("inf")]):
+            ringing = [note for note in ringing if note.end - delay > start + HELD_OUTSIDE * beat] + moments[start]
+            outside = max(outward * note.midi for note in (*ringing, *moments.get(following, [])))
+            for note in moments[start]:
+                if (start, note.midi) in taken:
+                    continue
+                taken.add((start, note.midi))
+                end = note.end - delay
+                held = HELD_OUTSIDE if outward * note.midi == outside else HELD_INSIDE
+                if end > following + held * beat or following > start + NEXT * beat:
+                    # At least a 32nd: `stops` can have the note's own start twice, a rounding error apart.
+                    first = bisect_left(stops, start + beat / 10)
+                    at = bisect_left(stops, end, first)
+                    end = min(stops[max(first, at - 1) : at + 1], key=lambda time: abs(time - end),
+                              default=max(end, start + beat / 4))
+                else:
+                    end = following
+                again = struck[note.midi]
+                end = min([end, *again[bisect_right(again, start) :][:1]])
+                out.append(Note(start, end, note.midi, (note.start, note.end)))
+        out.sort(key=lambda note: (note.start, note.midi))
+        _two_lines(out)
+        return out
+
+    return written(right, 1), written(left, -1)

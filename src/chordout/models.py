@@ -100,7 +100,10 @@ def transcribe_piano(audio: np.ndarray, sr: int) -> list[Note]:
     files = Path(transkun.__file__).parent / "pretrained"
     config = moduleconf.parseFromFile(str(files / "2.0.conf"))["Model"].config
     model = transkun.ModelTransformer.TransKun(conf=config)
-    model.load_state_dict(torch.load(files / "2.0.pt", map_location="cpu", weights_only=True)["state_dict"], strict=False)
+    try:
+        model.load_state_dict(torch.load(files / "2.0.pt", map_location="cpu", weights_only=True)["state_dict"])
+    except Exception as error:  # torch has several kinds for a missing, damaged or different file
+        raise ModelError("the piano model is missing or damaged; run: uv sync --reinstall-package transkun") from error
     model.eval()
     audio = librosa.resample(audio, orig_sr=sr, target_sr=model.fs)
     with torch.inference_mode():

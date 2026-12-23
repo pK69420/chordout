@@ -200,8 +200,8 @@ def test_piano_notes_are_heard_at_the_models_rate_without_the_pedal(monkeypatch)
         def __init__(self, conf):
             pass
 
-        def load_state_dict(self, state, strict):
-            assert state == "weights"
+        def load_state_dict(self, state, strict=True):
+            assert state == "weights" and strict
 
         def eval(self):
             return self
@@ -215,3 +215,13 @@ def test_piano_notes_are_heard_at_the_models_rate_without_the_pedal(monkeypatch)
     monkeypatch.setattr("torch.load", lambda path, **options: {"state_dict": "weights"} if path.is_file() else None)
     assert models.transcribe_piano(np.zeros(22050, "float32"), 22050) == [Note(.5, 1, 60)]
     assert heard[0].shape == (44100, 1)
+
+
+@pytest.mark.parametrize("problem", [FileNotFoundError("no weights"), RuntimeError("Missing key(s)"), KeyError("state_dict")])
+def test_missing_or_damaged_piano_model_says_what_to_do(monkeypatch, problem):
+    def fail(*args, **options):
+        raise problem
+
+    monkeypatch.setattr("torch.load", fail)
+    with pytest.raises(models.ModelError, match="uv sync --reinstall-package transkun"):
+        models.transcribe_piano(np.zeros(4410, "float32"), 44100)

@@ -438,3 +438,21 @@ test("a song with singing offers melody and chords, not hands", () => {
   const hidden = id => player.byId[id].closest("label").hidden;
   assert.deepEqual(["right", "left", "melody", "chords"].map(hidden), [true, true, false, false]);
 });
+
+for (const [what, data, version] of [
+  ["hand", { ...piece, simple: { ...piece.simple, events: [played(0, 4, 73, "right"), played(0, 1, 48, "left")] } }, "simple"],
+  ["melody", { ...song, detailed: { ...song.detailed, events: [...chordEvents, note(0, 4, 73)] } }, "detailed"],
+]) {
+  test(`a ${what} note held into a section sounds at its start, on every pass`, () => {
+    const player = open(data);
+    player.byId.chords.checked = false;
+    player.choose("version", version);
+    player.pick(1);                                   // from 2 to 4
+    player.loop(true);
+    player.press();
+    player.go(4.5);
+    const held = player.started.filter(sound => Math.abs(sound.node.frequency.value - 440 * 2 ** (4 / 12)) < .01);
+    assert.deepEqual(held.map(sound => +sound.at.toFixed(2)), [.08, 2.08, 4.08]);
+    near(held[0].node.stopped, 2.08 + .07, .001);     // and not past the end of the section
+  });
+}

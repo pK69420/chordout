@@ -101,6 +101,40 @@ def _in_triplets(starts: np.ndarray, first: int, beats: int) -> list[bool]:
     return [state == 1 for state in _best_path(gains, np.array([[0, CHANGE], [CHANGE, 0]]))]
 
 
+def _in_order(meant: list[tuple[float, float, float]], places: np.ndarray, pulls: np.ndarray) -> list[int]:
+    """The closest places for all starts together, each after the one before. `meant` has start, end and next edge."""
+    targets = np.array([start for start, _, _ in meant])
+    room = 2  # beats on both sides of a note where it is looked for; more only where many notes crowd each other
+    while True:
+        lows = np.searchsorted(places, targets - room).tolist()
+        highs = np.searchsorted(places, targets + room, "right").tolist()
+        back = []
+        best, low = np.zeros(1), 0  # for the note before, the lowest cost up to each of its places
+        for i, ((start, _, edge), first, last) in enumerate(zip(meant, lows, highs)):
+            total = np.zeros(last - first)
+            if i:
+                # The best place for the note before that is left of each place here.
+                left = np.arange(first, last) - 1 - low
+                total = np.where(left < 0, np.inf, best[np.clip(left, 0, len(best) - 1)])
+            here = places[first:last]
+            total = total + np.abs(here - start) + pulls[first:last] + (here >= edge)
+            best = np.minimum.accumulate(total)
+            choice = np.maximum.accumulate(np.where(total == best, np.arange(first, last), first))
+            low = first
+            back.append(choice)
+        starts, at = [], len(places)
+        for choice, first in zip(reversed(back), reversed(lows)):
+            at = int(choice[min(at - 1 - first, len(choice) - 1)])
+            starts.append(at)
+        starts.reverse()
+        # Where a note lies at the edge of what was looked at, a better place may lie beyond.
+        cramped = not np.isfinite(best[-1]) or any(
+            at == first > 0 or at == last - 1 < len(places) - 1 for at, first, last in zip(starts, lows, highs))
+        if not cramped or room > len(places):
+            return starts
+        room *= 2
+
+
 def snap(notes: list[Note], beats: list[float], edges: list[int]) -> list[Note]:
     """One line of notes, moved onto the beats' sixteenths or triplets and into their chords.
 
@@ -138,24 +172,12 @@ def snap(notes: list[Note], beats: list[float], edges: list[int]) -> list[Note]:
         cut = None
         if inside and end - inside[-1] <= min(SPILL, inside[-1] - start):
             cut, end = (inside[-1], end), inside[-1]
-        meant.append((start, end, next((edge for edge in edges if edge > start), np.inf)))
+        meant.append((start, end, next(iter(edges[bisect_right(edges, start):]), np.inf)))
 
-    # The closest places for all starts together, each after the one before.
-    total, back = np.zeros(len(places)), []
-    for start, _, edge in meant:
-        total = total + np.abs(places - start) + pulls + (places >= edge)
-        best = np.minimum.accumulate(total)
-        back.append(np.maximum.accumulate(np.where(total == best, np.arange(len(places)), 0)))
-        total = np.concatenate([[np.inf], best[:-1]])
-    at, starts = len(places), []
-    for best in reversed(back):
-        at = int(best[at - 1])
-        starts.append(at)
-    starts.reverse()
-
+    starts = _in_order(meant, places, pulls)
     out = []
     for note, (_, end, _), at, following in zip(notes, meant, starts, [*starts[1:], len(places) - 1]):
-        edge = next((edge for edge in edges if edge >= end and edge > places[at]), np.inf)
+        edge = next(iter(edges[max(bisect_left(edges, end), bisect_right(edges, places[at])):]), np.inf)
         stops = np.arange(at + 1, following + 1)
         stops = stops[places[stops] <= edge]
         stop = int(stops[(np.abs(places[stops] - end) + pulls[stops]).argmin()])

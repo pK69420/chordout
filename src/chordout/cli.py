@@ -63,6 +63,8 @@ def _load(path: Path) -> tuple[np.ndarray, int]:
         raise InputError(f"can't read {path} as audio") from error
     if np.abs(audio).max(initial=0) < SILENCE:
         raise InputError(f"{path} is silent")
+    if len(audio) < sr:
+        raise InputError(f"{path} is shorter than a second")
     return audio, int(sr)
 
 

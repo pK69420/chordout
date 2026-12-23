@@ -437,7 +437,7 @@ function eventsOf(part) {
   const { from, to } = run;
   if (buffers[part]) return [{ start: from, end: Math.min(to, buffers[part].duration) }];
   return DATA[version].events
-    .filter(e => e.part === part && e.start < to && (part === "chords" ? e.end > from : e.start >= from))
+    .filter(e => e.part === part && e.start < to && e.end > from)
     .map(e => ({ midi: e.midi, start: Math.max(e.start, from), end: Math.min(e.end, to) }));
 }
 
