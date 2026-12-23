@@ -1,0 +1,8 @@
+.venv/
+songs/
+*.mp3
+*.wav
+.DS_Store
+__pycache__/
+.pytest_cache/
+dist/
