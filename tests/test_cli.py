@@ -261,3 +261,12 @@ def test_lilypond_failure_keeps_the_rest(mp3, monkeypatch, capsys):
     names = {p.name for p in (mp3.parent / "เพลง v1.2").iterdir()}
     assert {"chords.txt", "sheet.ly"} <= names and "sheet.pdf" not in names
     assert "sheet music" in capsys.readouterr().err
+
+
+def test_full_disk_while_drawing_still_stops(mp3, monkeypatch):
+    def fail(ly, folder):
+        raise OSError("disk full")
+    monkeypatch.setattr(cli, "engrave", fail)
+    with pytest.raises(OSError):
+        main([str(mp3)])
+    assert list(mp3.parent.iterdir()) == [mp3]

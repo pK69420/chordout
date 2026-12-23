@@ -30,7 +30,20 @@ SCRIPT = r"""\version "2.26.0"
   title = %(title)s
   tagline = ##f
 }
-\paper { markup-system-spacing.padding = #3 }  %% room between the title and the first chords
+
+%% Shrinks a title that is wider than the page. Thai has no spaces to wrap at.
+#(define-markup-command (shrink-to-page layout props text) (markup?)
+   (let* ((drawn (interpret-markup layout props text))
+          (width (interval-length (ly:stencil-extent drawn X)))
+          (scale (min 1 (/ (ly:output-def-lookup layout 'line-width) (max width 1)))))
+     (ly:stencil-scale drawn scale scale)))
+
+\paper {
+  markup-system-spacing.padding = #3  %% room between the title and the first chords
+  bookTitleMarkup = \markup \fill-line {
+    \shrink-to-page \huge \larger \larger \bold \fromproperty #'header:title
+  }
+}
 
 %% A plain -\markup is not allowed after a chord such as c1:m7.
 named = #(define-event-function (name) (markup?) #{ -\markup #name #})
@@ -47,7 +60,7 @@ chordNamesAsText = \chordmode {
     } \chordmode {
       %(chords)s
     }
-    \new Staff {
+    \new Staff \new Voice \with { \consists Pitch_squash_engraver } {  %% centres the slashes
       %(clef)s\key %(key)s
       %(melody)s
     }
@@ -65,7 +78,11 @@ def _pitch(name: str) -> str:
     return name[0].lower() + name[1:].replace("#", "s").replace("b", "f")
 
 
-def _durations(steps: int) -> list[str]:
+def _durations(steps: int, start: int = 0) -> list[str]:
+    """From `start`, stopping at the next beat when that is off the beat, so the beat stays visible."""
+    to_beat = min(steps, -start % STEPS)
+    if to_beat:
+        return [DURATIONS[to_beat], *_durations(steps - to_beat)]
     out = []
     for size, name in DURATIONS.items():
         out += [name] * (steps // size)
@@ -89,10 +106,13 @@ def quantise(notes: list[Note], beats: list[float]) -> list[tuple[int, int, int]
         if start not in longest or note.end - note.start > longest[start].end - longest[start].start:
             longest[start] = note
     starts = sorted(longest)
-    return [
-        (start, min(max(step(longest[start].end) - start, 1), after - start), longest[start].midi)
-        for start, after in zip(starts, [*starts[1:], total])
-    ]
+    row = []
+    for start, after in zip(starts, [*starts[1:], total]):
+        end = min(max(step(longest[start].end), start + 1), after)
+        if after - end == 1 and after < total:  # a breath too short to be worth a rest
+            end = after
+        row.append((start, end - start, longest[start].midi))
+    return row
 
 
 def chord_token(label: str, duration: str, flats: bool) -> str:
@@ -117,7 +137,6 @@ def _bars(song: Song) -> list[tuple[int, int]]:
 
 def melody_bars(song: Song) -> list[str]:
     notes = quantise(song.notes, song.beats)
-    rest = "r" if notes else "s"
     # The song as one row of (start, end, midi or None for a rest).
     row = []
     at = 0
@@ -127,18 +146,23 @@ def melody_bars(song: Song) -> list[str]:
     row.append((at, STEPS * len(song.beats), None))
     bars = []
     for first, after in _bars(song):
+        if not any(start < STEPS * after and start + length > STEPS * first for start, length, _ in notes):
+            # A slash per beat, to show on which beat the chords change.
+            slashes = " ".join(["b'4"] * (after - first))
+            bars.append(rf"\improvisationOn {slashes} \improvisationOff")
+            continue
         tokens = []
         for start, end, midi in row:
             begin, stop = max(start, STEPS * first), min(end, STEPS * after)
             if begin >= stop:
                 continue
             if midi is None:
-                tokens += [rest + d for d in _durations(stop - begin)]
+                tokens += ["r" + d for d in _durations(stop - begin, begin)]
                 continue
             name = _pitch(note_name(midi, song.flats).rstrip("-0123456789"))
             octave = midi // 12 - 4
             name += "'" * octave + "," * -octave
-            tokens.append(" ~ ".join(name + d for d in _durations(stop - begin)))
+            tokens.append(" ~ ".join(name + d for d in _durations(stop - begin, begin)))
             if stop < end:
                 tokens.append("~")
         bars.append(" ".join(tokens))
@@ -185,16 +209,21 @@ def to_lilypond(song: Song) -> str:
 
 
 def _run(form: str, folder: str) -> None:
-    done = subprocess.run(
-        ["lilypond", "-dno-point-and-click", "--loglevel=WARN", f"--{form}", "sheet.ly"],
-        cwd=folder,
-        # LilyPond translates its warnings, and we look for one below.
-        env={**os.environ, "LANGUAGE": "en"},
-        capture_output=True, encoding="utf-8", errors="replace",
-    )
+    try:
+        done = subprocess.run(
+            ["lilypond", "-dno-point-and-click", "--loglevel=WARN", f"--{form}", "sheet.ly"],
+            cwd=folder,
+            # LilyPond translates its warnings, and we look for one below.
+            env={**os.environ, "LANGUAGE": "en"},
+            capture_output=True, encoding="utf-8", errors="replace",
+        )
+    except OSError as error:
+        raise RuntimeError(f"can't start it: {error}") from error
     failed_check = any("warning:" in x and "bar check" in x for x in done.stderr.lower().splitlines())
     if done.returncode or failed_check:
         raise RuntimeError(done.stderr.strip() or f"LilyPond stopped with code {done.returncode}")
+    if not list(Path(folder).glob(f"*.{form}")):
+        raise RuntimeError(f"it wrote no {form.upper()}")
 
 
 def engrave(ly: str, folder: Path) -> list[str]:

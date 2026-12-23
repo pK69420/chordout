@@ -23,14 +23,14 @@ This creates a folder `My Song/` beside the MP3:
 | File | Contents |
 |---|---|
 | `chords.txt` | the chord sheet: four bars per row, a dot for each beat on which the chord continues, with the sung notes below |
-| `sheet.pdf` | sheet music: the sung melody on a staff, with chord names above |
+| `sheet.pdf` | sheet music: the sung melody on a staff, with chord names above. A bar without singing has one slash per beat |
 | `sheet.ly` | the LilyPond script behind it. Correct it by hand, then run `lilypond sheet.ly` |
 | `song.json` | the same results as data, with times in seconds |
 | `melody.mid` | the sung melody as piano notes |
 | `vocals.wav` | the voice alone |
 | `instrumental.wav` | everything except the voice |
 
-If nobody sings, there is no Voice line and no `melody.mid`. The staff is then empty.
+If nobody sings, there is no Voice line and no `melody.mid`. The staff then has slashes only.
 If no bars are found, there is no sheet music.
 If LilyPond fails, you get a warning and every file except `sheet.pdf`.
 
@@ -50,8 +50,10 @@ If the folder already exists, chordout stops and leaves it alone.
 - Repeated notes on one pitch with no gap between them become one long note.
 - The melody is one line. Harmonies and backing vocals can confuse it.
 - Notes follow the singer's own tuning, so a singer far off pitch can come out a semitone too high or low.
-- Sheet music rounds notes to the nearest sixteenth. Triplets and swing come out as sixteenths, and
-  6/8 songs may get another time signature. If two notes round to the same start, only the longer is printed.
+- Sheet music rounds notes to the nearest sixteenth, and closes gaps of one sixteenth between notes.
+  Triplets and swing come out as sixteenths, and 6/8 songs may get another time signature. If two
+  notes round to the same start, only the longer is printed.
+- Very long titles are shrunk to fit on one line of the sheet music.
 - Sung notes start and stop loosely, so the staff has many short notes and rests. It is a draft to
   tidy, not a finished score.
 - Sharps or flats are chosen once for the whole song, so some notes have an unusual spelling, such as A# for Bb.

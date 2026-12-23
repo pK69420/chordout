@@ -13,6 +13,7 @@ from chordout.song import Chord, Note, Song
 needs_lilypond = pytest.mark.skipif(not shutil.which("lilypond"), reason="LilyPond not installed")
 
 BEATS = [float(i) for i in range(8)]
+SLASHES = r"\improvisationOn b'4 b'4 b'4 b'4 \improvisationOff"
 def song(**changes):
     base = Song('He said "hi"', "C", False, 60.0, BEATS, [0.0, 4.0],
         [Chord(0, 4, "A:min9"), Chord(4, 6, "F:maj7"), Chord(6, 8, "G:7")], [Note(3, 5, 60)])
@@ -30,6 +31,10 @@ def test_quantise_keeps_very_short_notes():
 def test_quantise_keeps_the_longer_of_two_notes_that_start_together():
     assert quantise([Note(1, 1.1, 64), Note(1.1, 2, 65)], BEATS) == [(4, 4, 65)]
     assert quantise([Note(1, 1.12, 64), Note(1.12, 1.2, 65)], BEATS) == [(4, 1, 64)]
+
+def test_quantise_closes_only_gaps_of_a_sixteenth():
+    notes = [Note(0, .75, 64), Note(1, 1.5, 65), Note(2, 3, 67)]
+    assert quantise(notes, BEATS) == [(0, 4, 64), (4, 2, 65), (8, 4, 67)]
 
 def test_quantise_follows_uneven_beats():
     assert quantise([Note(2, 3, 64)], [0.0, 1.0, 3.0]) == [(6, 2, 64)]
@@ -53,10 +58,23 @@ def test_note_is_tied_over_the_bar_line():
     assert melody_bars(song()) == ["r2. c'4 ~", "c'4 r2."]
 
 def test_odd_length_is_tied_within_the_bar():
-    assert melody_bars(song(notes=[Note(0, 1.25, 58)], flats=True)) == ["bf4 ~ bf16 r2 r8.", "r1"]
+    assert melody_bars(song(notes=[Note(0, 1.25, 58)], flats=True)) == [
+        "bf4 ~ bf16 r8. r2", SLASHES]
 
-def test_no_notes_are_invisible_rests():
-    assert melody_bars(song(notes=[])) == ["s1", "s1"]
+def test_bar_without_notes_has_a_slash_for_each_beat():
+    assert melody_bars(song(notes=[])) == [SLASHES, SLASHES]
+    assert melody_bars(song(notes=[Note(1, 2, 60)])) == ["r4 c'4 r2", SLASHES]
+    waltz = song(beats=BEATS[:4], downbeats=[1.0], notes=[])
+    assert [bar.count("b'4") for bar in melody_bars(waltz)] == [1, 3]
+
+@pytest.mark.parametrize("start, length, expected", [
+    (.25, 1, "r16 c'8. ~ c'16 r8. r2"),
+    (.5, 1.5, "r8 c'8 ~ c'4 r2"),
+    (.75, 3.25, "r8. c'16 ~ c'2."),
+    (1, 1.5, "r4 c'4. r8 r4"),
+])
+def test_off_beat_pieces_stop_at_the_next_beat(start, length, expected):
+    assert melody_bars(song(notes=[Note(start, start + length, 60)]))[0] == expected
 
 def test_chord_bars():
     assert chord_bars(song()) == ["a1:m9", "f2:maj7 g2:7"]
@@ -136,3 +154,41 @@ def test_failure_keeps_only_the_script(tmp_path, monkeypatch, script):
         engrave(script, tmp_path)
     assert [p.name for p in tmp_path.iterdir()] == ["sheet.ly"]
     assert (tmp_path / "sheet.ly").read_text() == script
+
+@needs_lilypond
+@pytest.mark.parametrize("notes", [[], [Note(4, 5, 48)]])      # treble, and an octave down
+def test_slashes_sit_on_the_middle_line(tmp_path, notes):
+    page = engrave(to_lilypond(song(title="", key="F", flats=True, notes=notes)), tmp_path)[0]
+    lines = sorted({float(y) for y in re.findall(r'translate\(\S+, (\S+)\)">\s*<line', page)})
+    assert len(lines) == 5
+    paths = re.findall(r'translate\(\S+, (\S+)\)">\s*<path [^>]* d="([^"]*)"', page)
+    # Four or eight of one shape, all on the middle line.
+    slashes = [y for y, shape in paths if [s for _, s in paths].count(shape) == (4 if notes else 8)]
+    assert len(slashes) == (4 if notes else 8)
+    assert [float(y) for y in slashes] == pytest.approx([lines[2]] * len(slashes), abs=.01)
+
+@needs_lilypond
+@pytest.mark.parametrize("title", ["A Very Long Song Name (Official Music Video) " * 3, "เพลงรักน้ำตา" * 7])
+def test_long_title_fits_on_the_page(tmp_path, title):
+    def fitted(name):
+        page = engrave(to_lilypond(song(title=name)), tmp_path)[0]
+        scale, x = re.search(r'(?:scale\((\S+), \S+\)">\s*<g transform=")?translate\((\S+), \S+\)">\s*'
+                             r'<text[^>]*bold', page).groups()
+        return float(x), float(scale or 1)
+    assert fitted("Short")[1] == 1
+    x, scale = fitted(title)
+    assert x > 0 and scale < 1
+
+@pytest.mark.parametrize("program", [None, "#!/bin/sh\nexit 0\n", "not a program"])
+def test_lilypond_that_cannot_draw_is_a_failure(tmp_path, monkeypatch, program):
+    bin = tmp_path / "bin"
+    bin.mkdir()
+    if program:
+        (bin / "lilypond").write_text(program)
+        (bin / "lilypond").chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin))
+    out = tmp_path / "out"
+    out.mkdir()
+    with pytest.raises(RuntimeError):
+        engrave("script", out)
+    assert [p.name for p in out.iterdir()] == ["sheet.ly"]
