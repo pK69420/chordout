@@ -94,6 +94,18 @@ def test_a_broken_song_is_left_out(tmp_path, broken):
     assert titles(page(tmp_path)) == ["Song"]
 
 
+def test_a_folder_we_may_not_open_is_no_song(tmp_path):
+    add_song(tmp_path, "good")
+    (tmp_path / "private").mkdir(mode=0)
+    assert write_library(tmp_path) == []
+    assert titles(page(tmp_path)) == ["Song"]
+
+
+def test_a_song_we_may_not_read_is_reported(tmp_path):
+    (add_song(tmp_path, "locked") / "song.json").chmod(0)
+    assert write_library(tmp_path) == ["locked"]
+
+
 def test_empty_library_says_how_to_add_a_song(tmp_path):
     write_library(tmp_path)
     assert "No songs yet" in page(tmp_path) and "uv run chordout" in page(tmp_path)

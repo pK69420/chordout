@@ -1,5 +1,7 @@
 """The six pretrained models. Each is imported inside its function because they load slowly."""
 
+import errno
+import http.client
 import io
 import logging
 import os
@@ -32,9 +34,17 @@ class ModelError(Exception):
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
 
+def _not_downloaded(model: str, error: Exception) -> ModelError:
+    if getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT, errno.EACCES, errno.EPERM, errno.EROFS):
+        return ModelError(f"can't save the {model} model ({error})")
+    return ModelError(f"can't download the {model} model ({error}); it is needed once, "
+                      "so connect to the internet and run chordout again")
+
+
 def recognise_chords(path: Path) -> list[Chord]:
     # pydub, which lv-chordia imports, has invalid escapes that Python reports on first import.
     warnings.filterwarnings("ignore", category=SyntaxWarning, module=".*pydub")
+    warnings.filterwarnings("ignore", category=RuntimeWarning, message="Couldn't find ff")  # only for other formats
     from lv_chordia.chord_recognition import chord_recognition
 
     # lv-chordia prints a progress line per model to stderr; pass on everything else.
@@ -54,7 +64,13 @@ def find_beats(audio: np.ndarray, sr: int) -> tuple[list[float], list[float]]:
     """Beats and downbeats of mono audio."""
     from beat_this.inference import Audio2Beats
 
-    beats, downbeats = Audio2Beats("final0", device="cpu", dbn=False)(audio, sr)
+    try:
+        find = Audio2Beats("final0", device="cpu", dbn=False)
+    except ValueError as error:  # beat-this puts this in place of the real problem
+        if isinstance(error.__context__, (OSError, http.client.HTTPException)):
+            raise _not_downloaded("beat", error.__context__) from error
+        raise
+    beats, downbeats = find(audio, sr)
     return beats.tolist(), downbeats.tolist()
 
 
@@ -65,12 +81,13 @@ def separate(path: Path) -> tuple[np.ndarray, np.ndarray, int]:
     from demucs.api import Separator
     from demucs.audio import convert_audio
 
-    # Advice from huggingface.co to sign in, which downloading the model doesn't need.
-    logging.getLogger("huggingface_hub.utils._http").addFilter(
-        lambda record: "unauthenticated requests" not in record.getMessage()
-    )
+    # Advice to sign in, which downloading the model doesn't need, and two lines per retry without internet.
+    logging.getLogger("huggingface_hub.utils._http").setLevel(logging.ERROR)
     device = "mps" if torch.backends.mps.is_available() else "cpu"
-    separator = Separator("htdemucs", device=device)
+    try:
+        separator = Separator("htdemucs", device=device)
+    except (OSError, http.client.HTTPException) as error:
+        raise _not_downloaded("voice", error) from error
     # Not separate_audio_file: it keeps MP3 padding, so stems lag the beats and chords by 25 ms.
     audio, sr = soundfile.read(path, dtype="float32", always_2d=True)
     wav = convert_audio(torch.from_numpy(audio.T), sr, separator.samplerate, separator.audio_channels)
@@ -81,7 +98,9 @@ def separate(path: Path) -> tuple[np.ndarray, np.ndarray, int]:
         _, stems = separator.separate_tensor(wav)
     finally:
         random.setstate(state)
-    vocals = stems.pop("vocals")
+    if device == "mps":
+        torch.mps.empty_cache()  # torch keeps gigabytes of graphics memory for a next time
+    vocals = stems.pop("vocals").clone()  # a view would keep all four stems in memory
     return vocals.numpy(), sum(stems.values()).numpy(), separator.samplerate
 
 
@@ -122,7 +141,6 @@ def track_pitch(audio: np.ndarray, sr: int):
 def _game_folder() -> Path:
     """GAME's model files, downloaded into the user's cache the first time."""
     import hashlib
-    import http.client
     import tempfile
     import urllib.request
     import zipfile
@@ -136,8 +154,7 @@ def _game_folder() -> Path:
         with urllib.request.urlopen(GAME_URL, timeout=30) as response:
             archive = response.read()
     except (OSError, http.client.HTTPException) as error:
-        raise ModelError(f"can't download the note model ({error}); it is needed once, "
-                         "so connect to the internet and run chordout again") from error
+        raise _not_downloaded("note", error) from error
     if hashlib.sha256(archive).hexdigest() != GAME_SHA256:
         raise ModelError("the downloaded note model is damaged; run chordout again")
     try:

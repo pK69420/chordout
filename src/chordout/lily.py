@@ -162,6 +162,7 @@ def _row_bars(song: Song, row: list[Part]) -> list[str]:
     # Beats with an edge that no straight note has.
     triplets = {edge // STEPS for start, end, _ in row for edge in (start, end) if edge % min(DURATIONS)}
     borders = sorted({STEPS * beat for first in triplets for beat in (first, first + 1)})
+    pickup = has_pickup(song)
     bars = []
     for first, after in _bars(song):
         tokens = []
@@ -170,8 +171,9 @@ def _row_bars(song: Song, row: list[Part]) -> list[str]:
             if begin >= stop:
                 continue
             silent = name in ("r", "s")
-            if name == "r" and song.is_piece and (begin, stop) == (STEPS * first, STEPS * after):
-                tokens.append(f"R4*{after - first}")  # centred in the bar
+            whole = (begin, stop) == (STEPS * first, STEPS * after) and not (pickup and first == 0)
+            if name == "r" and song.is_piece and whole:
+                tokens.append(f"R4*{after - first}")  # centred in the bar, which LilyPond refuses in a pickup
                 continue
             for a, b in pairwise([begin, *(x for x in borders if begin < x < stop), stop]):
                 triplet = a // STEPS in triplets

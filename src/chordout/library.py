@@ -85,11 +85,15 @@ def write_library(folder: Path) -> list[str]:
         raise FileExistsError(f"{page} was not made by chordout; move or rename it first")
     songs, skipped = [], []
     for song in sorted(folder.iterdir()):
+        data, player = song / "song.json", song / "player.html"
         try:
-            data, player = song / "song.json", song / "player.html"
-            if data.is_file() and player.is_file():
-                facts = describe(json.loads(data.read_text(encoding="utf-8")))
-                songs.append((player.stat().st_mtime, song.name, *facts))
+            if not (data.is_file() and player.is_file()):
+                continue
+        except OSError:         # a folder we may not open
+            continue
+        try:
+            facts = describe(json.loads(data.read_text(encoding="utf-8")))
+            songs.append((player.stat().st_mtime, song.name, *facts))
         except Exception:       # the file can hold anything, and one bad song must not hide the others
             skipped.append(song.name)
     songs.sort(key=lambda song: song[0], reverse=True)

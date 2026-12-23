@@ -2,12 +2,16 @@ import errno
 import hashlib
 import io
 import random
+import subprocess
+import sys
 import zipfile
 from types import SimpleNamespace
+from urllib.error import URLError
 
 import numpy as np
 import pytest
 import soundfile
+import torch
 
 from chordout import models
 from chordout.song import Note
@@ -189,6 +193,64 @@ def test_separation_shift_is_the_same_every_time(tmp_path, monkeypatch):
     assert random.random() == expected          # nobody else's random numbers change
     models.separate(tmp_path / "a.wav")
     assert shifts[0] == shifts[1]
+
+
+def test_the_voice_does_not_keep_all_stems_in_memory(tmp_path, monkeypatch):
+    every = torch.ones(2, 2, 100)
+
+    class Separator:
+        samplerate, audio_channels = 44100, 2
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def separate_tensor(self, wav):
+            return wav, {"vocals": every[0], "other": every[1]}
+
+    monkeypatch.setattr("demucs.api.Separator", Separator)
+    soundfile.write(tmp_path / "a.wav", np.zeros((100, 2)), 44100)
+    for stem in models.separate(tmp_path / "a.wav")[:2]:
+        assert stem.shape == (2, 100) and not np.shares_memory(stem, every.numpy())
+
+
+@pytest.mark.parametrize("problem, message", [
+    (URLError("nodename nor servname provided"), "can't download the {} model .*nodename.*connect to the internet"),
+    (ConnectionResetError("connection reset"), "can't download the {} model .*reset.*connect to the internet"),
+    (OSError(errno.ENOSPC, "No space left on device"), "can't save the {} model .*No space left"),
+    (PermissionError(errno.EACCES, "Permission denied"), "can't save the {} model .*Permission denied"),
+])
+@pytest.mark.parametrize("model", ["voice", "beat"])
+def test_first_run_without_the_model_says_what_to_do(tmp_path, monkeypatch, model, problem, message):
+    def fail(*args, **options):
+        raise problem
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", fail)
+    monkeypatch.setattr("torch.hub.load_state_dict_from_url", fail)
+    soundfile.write(tmp_path / "a.wav", np.zeros((100, 2)), 44100)
+    with pytest.raises(models.ModelError, match=message.format(model)) as error:
+        models.separate(tmp_path / "a.wav") if model == "voice" else models.find_beats(np.zeros(100), 44100)
+    assert "\n" not in str(error.value)
+    assert ("internet" in str(error.value)) == ("internet" in message)
+
+
+def test_missing_ffmpeg_is_not_mentioned():     # only WAV files reach pydub, so it is not needed
+    script = """
+import sys
+from types import ModuleType
+from pathlib import Path
+from chordout import models
+def recognise(audio_path, chord_dict_name):
+    import pydub
+    return []
+sys.modules["lv_chordia"] = ModuleType("lv_chordia")
+sys.modules["lv_chordia.chord_recognition"] = fake = ModuleType("lv_chordia.chord_recognition")
+fake.chord_recognition = recognise
+models.recognise_chords(Path("a.wav"))
+assert "pydub" in sys.modules
+"""
+    done = subprocess.run([sys.executable, "-c", script], env={"PATH": ""}, capture_output=True, text=True, timeout=60)
+    assert (done.returncode, done.stderr) == (0, "")
 
 
 def test_piano_notes_are_heard_at_the_models_rate_without_the_pedal(monkeypatch):

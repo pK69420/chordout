@@ -30,10 +30,21 @@ from chordout.sheet import even_beats, has_bars, render_sheet, snap_chords
 from chordout.song import Chord, Song
 
 SILENCE = 1e-3  # peak level, about -60 dB
+LONGEST = 7 * 60  # seconds; this takes 8 GB of memory, mostly for the chords, and 10 minutes made a 16 GB Mac swap
 
 
 class InputError(Exception):
-    """The file can't be used; the message is for the user."""
+    """The song can't be converted; the message is for the user."""
+
+
+@contextmanager
+def _writing(path: Path):
+    try:
+        yield
+    except OSError as error:
+        raise InputError(f"can't write {path}: {error.strerror or error}") from error
+    except soundfile.LibsndfileError as error:  # it says "System error." when the disk is full
+        raise InputError(f"can't write {path}; the disk may be full ({error})") from error
 
 
 def _say(message: str) -> None:
@@ -59,9 +70,14 @@ def _load(path: Path) -> tuple[np.ndarray, int]:
         # librosa warns about its fallback decoder before giving up.
         with _quiet_decoders(), warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            audio, sr = librosa.load(path, sr=None, mono=True)
+            # Not the length from the header, which can be several times too high in an MP3.
+            audio, sr = librosa.load(path, sr=None, mono=True, duration=LONGEST + 1)
     except Exception as error:
-        raise InputError(f"can't read {path} as audio") from error
+        raise InputError(f"can't read {path} as audio; it needs to be MP3, WAV, FLAC or OGG, "
+                         "so convert other formats, such as M4A, first") from error
+    if len(audio) > LONGEST * sr:
+        raise InputError(f"{path} is longer than {LONGEST // 60} minutes, and longer recordings need too much memory; "
+                         "cut it into shorter files first")
     if np.abs(audio).max(initial=0) < SILENCE:
         raise InputError(f"{path} is silent")
     if len(audio) < sr:
@@ -74,7 +90,8 @@ def _chords_of(instrumental: np.ndarray, sr: int) -> list[Chord]:
     with tempfile.TemporaryDirectory(prefix="chordout-") as temporary:
         path = Path(temporary) / "instrumental.wav"
         # Float, because a stem can peak above full scale.
-        soundfile.write(path, instrumental.T, sr, subtype="FLOAT")
+        with _writing(path):
+            soundfile.write(path, instrumental.T, sr, subtype="FLOAT")
         return models.recognise_chords(path)
 
 
@@ -210,9 +227,17 @@ def _open_player(player: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _run(argv)
+    except KeyboardInterrupt:
+        print("chordout: stopped", file=sys.stderr)
+        return 1
+
+
+def _run(argv: list[str] | None) -> int:
     parser = argparse.ArgumentParser(prog="chordout", description="Turn a song into a chord sheet.")
     what = parser.add_mutually_exclusive_group(required=True)
-    what.add_argument("song", type=Path, nargs="?", help="an MP3 or other audio file")
+    what.add_argument("song", type=Path, nargs="?", help="an MP3, WAV, FLAC or OGG file")
     what.add_argument("--library", type=Path, metavar="FOLDER",
                       help="only list the finished songs in FOLDER again, in its library.html")
     arguments = parser.parse_args(argv)
@@ -236,13 +261,16 @@ def main(argv: list[str] | None = None) -> int:
             raise InputError(f"{folder} already exists; move or rename it first")
         if not shutil.which("lilypond"):
             raise InputError("LilyPond is not installed; run: brew install lilypond")
+        with _writing(folder), tempfile.TemporaryDirectory(dir=folder.parent, prefix=".chordout-"):
+            pass  # better to find out now than after the slow steps
         song, vocals, instrumental, sr = analyse(path)
         if not song.notes and not song.is_piece:
             _say("No notes found, so there are only chords.")
         if not has_bars(song):
             _say("No bars found, so there is no sheet music.")
         _say("Writing files...")
-        save(song, vocals, instrumental, sr, folder)
+        with _writing(folder):
+            save(song, vocals, instrumental, sr, folder)
     except (InputError, models.ModelError) as error:
         print(f"chordout: {error}", file=sys.stderr)
         return 1

@@ -78,7 +78,7 @@ Each dot is a beat on which the chord continues. The voice line lists each bar's
 
 With nothing picked, Play covers the whole song. Picking bars stops the sound. Pause keeps the place.
 
-**Simple and detailed (user request).** The detailed melody keeps quick slides and ornaments as notes. The simple one starts a new note only where the model is surer of one, so most of them join the note beside them; its sheet rounds to eighth notes. The switch opens on Simple and changes the notes on the strip, the melody sound and the sheet music together, also while playing. A song without singing has no switch.
+**Simple and detailed (user request).** The detailed melody keeps quick slides and ornaments as notes. The simple one starts a new note only where the model is surer of one, so most of them join the note beside them. The switch opens on Simple and changes the notes on the strip, the melody sound and the sheet music together, also while playing. A song without singing has no switch.
 
 **Piano pieces (user request).** A recording without singing is an arrangement, so it is written for the right and left hand: a piano staff, `piano.mid` with a track for each hand, and Right and Left lines in `chords.txt`, two bars per row, instead of Voice. The strip shows both hands, the left one outlined as well as in another colour. The sounds are the original song, the piano and no sound, and each hand can be turned off to practise it.
 
@@ -154,21 +154,23 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
 
 ## When things go wrong
 
-- File missing, not readable as audio, silent, or shorter than a second: one-line error, nonzero exit, nothing written.
+- File missing, not readable as audio, silent, shorter than a second or longer than 7 minutes: one-line error, nonzero exit, nothing written. The limit was measured: the chord model reads the whole song at once, and 7 minutes takes 8.2 GB. There is no option to override it.
+- Only MP3, WAV, FLAC and OGG are promised. For anything unreadable, the error says to convert it first, naming M4A.
+- The folder can't be written: stop before the slow steps. A full disk later on: one-line error, nothing left behind. The same goes for Ctrl-C.
 - Output folder already exists: stop and say so, since the user may have corrected the sheet by hand.
 - A failure part-way: write results only after every step succeeds.
 - No singing found: write a piano piece, and say so. If that has no notes either, leave out the MIDI files and write the chords only.
 - No usable bars found: lay chords out by timestamp instead, and say so. Skip the sheet music; the player's sections are then chords instead of bars.
 - LilyPond not installed: stop before the slow steps and give the install command.
 - LilyPond fails on a song: the one exception to all-or-nothing. Keep every other file and `sheet.ly`, and say the PDF is missing. If only one version's sheet was drawn, the player shows it for both, with a note.
-- The note model can't be downloaded or saved, or its files are damaged: one-line error that says which, nothing written.
+- The voice, beat or note model can't be downloaded or saved, or the note model's files are damaged: one-line error that says which, nothing written.
 - The browser can't be opened: print the path of the player.
 - The library page can't be written, or a `library.html` there isn't chordout's: say so in one line and leave it alone. The finished song is kept and opens.
-- A `song.json` can't be read: leave that song out of the library and say so in one line. Fields that older versions didn't write are just not shown.
+- A `song.json` can't be read: leave that song out of the library and say so in one line. Fields that older versions didn't write are just not shown. A folder that can't be opened is skipped.
 
 ## Checking it
 
-- **First task, before building the rest:** install the three tools together and run each on one real song. None has been run yet, and this is the biggest technical unknown. Report run time.
+- **First task, before building the rest (done):** install the model packages together and run each on one real song. This was the biggest technical unknown.
 - **Automated tests** for our own logic: chord-name translation, beat snapping, phrases, attacks and note pitches (from synthetic tones), sheet layout, note rounding, the LilyPond script, chord pitches, the player's data and the library page. No model downloads in these tests.
 - **Accuracy check:** about three songs whose chords the user knows, compared bar by bar, with root, chord type and bar position scored separately. The user judges whether it is good enough to use.
 - **Sheet music:** LilyPond draws every chord type and a test song without warnings.

@@ -224,6 +224,25 @@ def test_piano_staff():
     assert ly.index(r"\new ChordNames") < ly.index(r"\new PianoStaff")
     assert "PianoStaff" not in to_lilypond(song())
 
+@pytest.mark.parametrize("meter, pickup", [(4, 1), (4, 2), (4, 3), (3, 1), (3, 2)])
+def test_silence_in_a_pickup_bar_has_ordinary_rests(meter, pickup):     # LilyPond's bar check fails on R there
+    beats = [float(i) for i in range(pickup + 2 * meter)]
+    bars = dict(beats=beats, downbeats=[pickup, pickup + meter], meter=meter)
+    end = pickup + 2 * meter
+    # The second hand is silent, and the first one has a silent voice, until the last bar.
+    held = [Note(end - 2, end, 40), Note(end - 2, end - 1, 47), Note(end - 1, end, 49)]
+    rows = hand_bars(piece([], held, **bars), held)
+    assert "R" not in rows[0][0] and rows[0][0].startswith("r")
+    assert rows[0][1] == rf"R4*{meter}"
+    ly = to_lilypond(piece([Note(0, end, 72)], held, **bars))
+    assert rf"\partial 4*{pickup}" in ly and f"R4*{pickup} |" not in ly
+    assert "R" not in melody_bars(song(notes=[Note(pickup, end, 60)], **bars))[0]
+
+@needs_lilypond
+def test_lilypond_accepts_a_pickup_with_a_silent_hand(tmp_path):
+    ly = to_lilypond(piece([Note(0, 4, 72)], [Note(1, 5, 48)], beats=[float(i) for i in range(9)], downbeats=[1., 5.], meter=4))
+    assert "<svg" in engrave(ly, tmp_path)[0]
+
 @needs_lilypond
 def test_lilypond_accepts_a_piece(tmp_path):
     beats = [float(i) for i in range(18)]

@@ -1,6 +1,9 @@
 import base64
+import errno
 import io
 import json
+import shutil
+import subprocess
 import webbrowser
 from pathlib import Path
 
@@ -231,6 +234,26 @@ def test_no_extension(tmp_path, capsys):
     assert "already exists" not in err
 
 
+@pytest.mark.parametrize("name", ["song.mp3", "song.wav", "song.flac", "song.ogg"])
+def test_formats_in_the_help_can_be_read(tmp_path, no_models, capsys, name):
+    audio, sr = soundfile.read(wav(tmp_path / "tone.wav"))
+    soundfile.write(tmp_path / name, audio, sr)
+    assert main([str(tmp_path / name)]) == 0
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    assert Path(name).suffix[1:].upper() in capsys.readouterr().out
+
+
+@pytest.mark.skipif(not shutil.which("afconvert"), reason="afconvert is not installed")
+def test_m4a_must_be_converted_first(tmp_path, no_models, capsys):
+    song = tmp_path / "song.m4a"
+    subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", wav(tmp_path / "tone.wav"), song], check=True)
+    assert main([str(song)]) == 1
+    err = capsys.readouterr().err
+    assert "MP3, WAV, FLAC or OGG" in err and "M4A" in err and "convert" in err
+    assert len(err.splitlines()) == 1
+
+
 def test_not_audio(tmp_path, capfd):           # uses the real analyse; capfd sees the C decoders
     bad = tmp_path / "bad.mp3"
     bad.write_text("hello")
@@ -259,6 +282,20 @@ def test_a_scrap_of_audio_is_refused(tmp_path, capsys, seconds):     # some mode
     err = capsys.readouterr().err
     assert "shorter than a second" in err and len(err.splitlines()) == 1
     assert list(tmp_path.iterdir()) == [scrap]
+
+
+@pytest.mark.parametrize("over", [0, 1])
+def test_long_recordings_are_refused_before_any_slow_step(tmp_path, no_models, monkeypatch, capsys, over):
+    song = tmp_path / "concert.wav"
+    soundfile.write(song, np.full((cli.LONGEST + over) * 100, .5), 100)
+    if over:
+        monkeypatch.setattr(models, "separate", lambda path: pytest.fail("should not run"))
+    assert main([str(song)]) == over
+    err = capsys.readouterr().err
+    if over:
+        assert f"longer than {cli.LONGEST // 60} minutes" in err and "cut it" in err
+        assert len(err.splitlines()) == 1
+        assert list(tmp_path.iterdir()) == [song]
 
 
 def test_models_finding_nothing_still_writes(tmp_path, no_models):
@@ -423,14 +460,61 @@ def test_melody_without_bars_is_not_snapped(tmp_path, singer):
     assert song.notes == song.simple == [Note(.27, .92, 69), Note(.92, 1.98, 69)]
 
 
-@pytest.mark.parametrize("error", [KeyboardInterrupt, OSError])
-def test_interrupted_save_leaves_nothing(mp3, monkeypatch, error):
+@pytest.mark.parametrize("error, message", [
+    (KeyboardInterrupt(), "stopped"),
+    (OSError(errno.ENOSPC, "No space left on device"), "No space left on device"),
+    (soundfile.LibsndfileError(2), "disk may be full"),
+])
+def test_interrupted_save_leaves_nothing(mp3, monkeypatch, capsys, error, message):
     def fail(song):
         raise error
     monkeypatch.setattr(cli, "render_sheet", fail)
-    with pytest.raises(error):
+    assert main([str(mp3)]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("chordout: ") and message in err and len(err.splitlines()) == 1
+    assert list(mp3.parent.iterdir()) == [mp3]
+
+
+@pytest.mark.parametrize("step", ["analyse", "render_sheet"])
+def test_a_bug_still_shows_where_it_is(mp3, monkeypatch, step):
+    def fail(argument):
+        raise RuntimeError("bug")
+    monkeypatch.setattr(cli, step, fail)
+    with pytest.raises(RuntimeError, match="bug"):
         main([str(mp3)])
     assert list(mp3.parent.iterdir()) == [mp3]
+
+
+@pytest.mark.parametrize("step", ["analyse", "write_library"])
+def test_ctrl_c_is_one_line_at_any_time(mp3, monkeypatch, capsys, step):
+    def stop(argument):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(cli, step, stop)
+    assert main([str(mp3)]) == 1
+    assert capsys.readouterr().err == "chordout: stopped\n"
+
+
+def test_unwritable_folder_stops_before_the_slow_steps(mp3, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "analyse", lambda path: pytest.fail("should not run"))
+    mp3.parent.chmod(0o555)
+    try:
+        assert main([str(mp3)]) == 1
+    finally:
+        mp3.parent.chmod(0o755)
+    err = capsys.readouterr().err
+    assert "can't write" in err and "Permission denied" in err and len(err.splitlines()) == 1
+
+
+def test_full_disk_before_the_chords_is_one_clear_line(tmp_path, no_models, monkeypatch, capsys):
+    tone = wav(tmp_path / "tone.wav")
+
+    def fail(*args, **options):
+        raise soundfile.LibsndfileError(2)
+    monkeypatch.setattr(cli.soundfile, "write", fail)
+    assert main([str(tone)]) == 1
+    err = capsys.readouterr().err
+    assert "can't write" in err and len(err.splitlines()) == 1
+    assert list(tmp_path.iterdir()) == [tone]
 
 
 def test_missing_lilypond_stops_first(mp3, monkeypatch, capsys):
@@ -475,12 +559,13 @@ def test_lilypond_failure_on_one_version_keeps_the_rest(mp3, monkeypatch, capsys
     assert len(err.splitlines()) == 1
 
 
-def test_full_disk_while_drawing_still_stops(mp3, monkeypatch):
+def test_full_disk_while_drawing_still_stops(mp3, monkeypatch, capsys):
     def fail(ly, folder, name="sheet"):
         raise OSError("disk full")
     monkeypatch.setattr(cli, "engrave", fail)
-    with pytest.raises(OSError):
-        main([str(mp3)])
+    assert main([str(mp3)]) == 1
+    err = capsys.readouterr().err
+    assert "disk full" in err and len(err.splitlines()) == 1
     assert list(mp3.parent.iterdir()) == [mp3]
 
 

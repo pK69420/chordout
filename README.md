@@ -1,14 +1,12 @@
 # chordout
 
-Turns a song into a bar-by-bar chord sheet with detailed chords such as Cmaj7 and Am9.
+Turns a song (MP3, WAV, FLAC or OGG) into a bar-by-bar chord sheet with detailed chords such as Cmaj7 and Am9.
 It also writes down the sung melody, prints both as sheet music, separates the voice from the instruments, and makes
 a page to play along with: the chords and sung notes scroll past in time with the recording or a simple piano sound.
 
 A recording without singing becomes a piano piece instead, written for the right and left hand.
 
-It runs on Apple Silicon Macs. Your audio stays on the Mac. The first run downloads two models.
-The first song with singing also downloads the note model GAME (180 MB) from github.com into `~/.cache/chordout`.
-After that it works offline. When online, it checks huggingface.co for a newer voice model.
+It runs on Apple Silicon Macs. Your audio stays on the Mac. See [Downloads](#downloads) for what comes from the internet.
 
 ## Install
 
@@ -17,11 +15,28 @@ You need [uv](https://docs.astral.sh/uv/) and [Homebrew](https://brew.sh/).
     brew install lilypond
     uv sync
 
+### Downloads
+
+Installing takes 1.3 GB for the Python packages in `.venv`, from pypi.org, and up to 0.7 GB for LilyPond with
+everything it needs. The chord, pitch and piano models are in those packages. The others are downloaded once, when
+first needed:
+
+| Model | Size | From | Kept in |
+|---|---|---|---|
+| voice (Demucs) | 84 MB | huggingface.co, or dl.fbaipublicfiles.com if that fails | `~/.cache/huggingface`, or `~/.cache/torch` |
+| beat (Beat This!) | 81 MB | cloud.cp.jku.at | `~/.cache/torch` |
+| note (GAME), for the first song with singing | 180 MB, 187 MB unpacked | github.com | `~/.cache/chordout` |
+
+After that it works offline. When online, every run asks huggingface.co whether there is a newer voice model.
+Nothing else is needed: a first run in which every other address was blocked worked, and a later run
+asked only huggingface.co. (huggingface.co and github.com send the files from their own download servers,
+under hf.co and githubusercontent.com.)
+
 ## Use
 
     uv run chordout "My Song.mp3"
 
-A song of about 3 minutes takes about a minute and a half on an M4 Mac, and up to 6 GB of memory. When the Mac is
+A song of about 3 minutes takes about a minute and a half on an M4 Mac, and about 6 GB of memory. When the Mac is
 busy it can take 4 minutes. A piano piece of 4 minutes takes about a minute.
 
 This creates a folder `My Song/` beside the MP3 and opens its `player.html` in your browser.
@@ -131,11 +146,15 @@ If the folder already exists, chordout stops and leaves it alone.
 - There are no 6th or m11 chords.
 - In a piano piece, about 1 note in 100 is extra, often an octave above a real one. Where the hands come close or cross,
   notes can go to the wrong hand: about 1 in 100 on an easy piece, 1 in 15 on average in classical scores.
+  In very legato playing, where each note rings on into the next, some notes are written as held too long.
   Triplets in one hand against plain notes in the other come out wrong, and the pedal and loudness are not written.
   If the notes are heard more than a tenth of a beat late (over 58 ms at 104 BPM), that is corrected only where
   the beats clearly carry the most notes, and never beyond 100 ms or a quarter of a beat.
 - The key is one key for the whole song.
 - Silent files are refused, and so are recordings shorter than a second.
+- Recordings longer than 7 minutes are refused, because reading the chords needs memory for the whole length at once.
+  7 minutes took 8.2 GB and a little over 4 minutes; 10 minutes made a Mac with 16 GB swap. Cut a longer one into parts first.
+- M4A and other formats can't be read. Convert them to MP3, WAV, FLAC or OGG first.
 - The melody is an estimate too. Slides and ornaments can add short extra notes to the detailed
   version. The simple version can lose a quick note that was really meant.
 - A wrong high or low note can still slip in, and a real one that is short and unclear can be left out.
