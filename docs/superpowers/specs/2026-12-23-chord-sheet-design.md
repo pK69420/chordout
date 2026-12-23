@@ -20,7 +20,6 @@ Working assumption, offered to the user and not corrected: it is for learning an
 - Live transcription, sorting notes by instrument, sheet music for anything but the sung melody, chords and piano pieces.
 - Finding verses and choruses automatically. A section is any run of bars the user picks **(call)**.
 - Loading an MP3 from inside the app. The command does the conversion and the app opens the result **(call)**. The app that does this has its own design, `2026-12-24-app-design.md`.
-- Two more sound choices, asked for by the user for later: the transcribed melody on piano over the original backing track, and the original voice over the transcribed chords on piano. The user hasn't confirmed this reading yet.
 - Lyrics, harmonies or backing vocals as separate lines, training our own models.
 
 ## Anti-goals
@@ -58,8 +57,8 @@ Each dot is a beat on which the chord continues. The voice line lists each bar's
 `player.html`:
 
     My Song      Key: C (estimated)   Tempo: 92                                  [Sheet music]
-    [Play] [|<] [ ] Loop  (Backing track|Original song|*Piano melody*|Voice only|No sound)
-                          [x] Melody [x] Chords  (*Simple*|Detailed)
+    [Play] [|<] [ ] Loop  [speaker] ----o  (*Simple*|Detailed)
+    (Backing track|Original song|*Piano melody*|Backing + melody|Voice + chords|Voice only|No sound)  [x] Melody [x] Chords
               v
     1         |    .    .    .   2    .    .    .    3    .    .    .
     [ Am9     |                ] [ Cmaj7           ] [ Fmaj7  ] [ G7   ]
@@ -71,7 +70,9 @@ Each dot is a beat on which the chord continues. The voice line lists each bar's
 
 **Play-along (user request).** The strip is the main view, to scale in time. The current chord and note light up and what has been played fades. Position comes from the audio clock on every frame, so sound and picture can't drift apart. The strip can be dragged or scrolled when stopped, and a click plays from there. With reduced motion it steps by bar.
 
-**Sound (user request).** One of five: backing track, original song, piano melody, voice only, or no sound. The separated voice and instrumental are in the page as MP3 and are decoded when first chosen. Both run on the piano's clock and are only turned up or down, so changing the sound keeps the place.
+**Sound (user request).** One of seven: backing track, original song, piano melody, backing + melody, voice + chords, voice only, or no sound. The two layered ones are a user request: the transcribed melody on piano over the original backing track, and the original voice over the transcribed chords on piano. Their parts are turned down so that neither drowns the other and the sum doesn't clip, as measured on two songs. The Melody and Chords boxes belong to the piano melody alone. A song is only offered the sounds it has parts for. The separated voice and instrumental are in the page as MP3 and are decoded when first chosen. Both run on the piano's clock and are only turned up or down, so changing the sound keeps the place.
+
+**Volume (user request).** A speaker button that mutes, also with M, and a slider, for everything that is heard. The browser's storage keeps the level between songs where it is allowed. Silence is not kept, so that no page opens without sound **(call)**.
 
 **The bars under the strip (call).** The strip shows about four bars; the overview shows the whole song and is where sections are picked. The sung notes are left out there, because the strip has them.
 

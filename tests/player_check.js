@@ -8,6 +8,7 @@ const vm = require("node:vm");
 const html = fs.readFileSync(process.env.PLAYER, "utf8");
 const script = html.split("<script>")[1].split("</script>")[0];
 const ids = [...html.matchAll(/ id="([\w-]+)"/g)].map(match => match[1]);
+const valuesOf = name => [...html.matchAll(new RegExp(`name="${name}" value="([\\w-]+)"`, "g"))].map(match => match[1]);
 
 const cells = [0, 1, 2, 3].map(i => ({ start: i * 2, end: i * 2 + 2, chords: "C . G .", notes: "" }));
 const chordEvents = cells.map(c => ({ start: c.start, end: c.end, midi: 60, part: "chords" }));
@@ -21,7 +22,7 @@ const song = {
 };
 
 /** The page after loading, with a clock that only `go` moves. */
-function open(data = song, { latency = 0, calm = false, address = "/songs/Song/player.html", decode = async name => ({ name, duration: data.length }) } = {}) {
+function open(data = song, { latency = 0, calm = false, address = "/songs/Song/player.html", storage, decode = async name => ({ name, duration: data.length }) } = {}) {
   let time = 0, frame = null, timer = null;
   let halted = null, lost = 0, state = "running", changed = null;     // the audio clock, which can stop
   const started = [], decoded = [];
@@ -41,7 +42,8 @@ function open(data = song, { latency = 0, calm = false, address = "/songs/Song/p
     get state() { return state; }
     addEventListener(type, run) { changed = run; }
     get outputLatency() { return latency; }
-    createDynamicsCompressor() { return node(); }
+    destination = "speakers";
+    createDynamicsCompressor() { return Object.assign(node(), { gain: undefined }); }
     createGain() { return node(); }
     createOscillator() { return node(); }
     createBufferSource() { return node(); }
@@ -84,8 +86,8 @@ function open(data = song, { latency = 0, calm = false, address = "/songs/Song/p
   byId.data.textContent = JSON.stringify(data);
   for (const part of ["melody", "chords", "right", "left"]) byId[part].checked = true;
   const radios = {
-    version: ["simple", "detailed"].map(value => element({ value })),
-    sound: ["backing", "original", "piano", "voice", "none"].map(value => element({ value })),
+    version: valuesOf("version").map(value => element({ value })),
+    sound: valuesOf("sound").map(value => element({ value })),
   };
   const [pathname, hash = ""] = address.split(/(?=#)/);
   const context = {
@@ -94,6 +96,10 @@ function open(data = song, { latency = 0, calm = false, address = "/songs/Song/p
       body: element(), getElementById: id => byId[id] ?? null, createElement: () => element(),
       createElementNS: () => element(), getElementsByName: name => radios[name],
     }),
+    get localStorage() {
+      if (!storage) throw new Error("not allowed");
+      return { getItem: key => storage[key] ?? null, setItem(key, value) { storage[key] = String(value); } };
+    },
     AudioContext, console, atob, innerHeight: 800, scrollBy() {},
     performance: { now: () => time * 1000 },
     matchMedia: query => element({ matches: calm && query.includes("reduced-motion") }), getComputedStyle: () => ({ fontFamily: "x" }),
@@ -133,6 +139,14 @@ function open(data = song, { latency = 0, calm = false, address = "/songs/Song/p
       const x = vm.runInContext(`nowX + (${time} - origin) * scale`, context);
       byId.view.fire("pointerdown", { button: 0, clientX: x });
       byId.view.fire("pointerup", { clientX: x });
+    },
+    /** The sounds that can be chosen. */
+    get offered() { return radios.sound.filter(radio => !radio.closest("label").hidden).map(radio => radio.value); },
+    /** Move the volume slider, and let go of it unless it is still `held`. */
+    turn(value, held = false) {
+      byId.volume.value = String(value);
+      byId.volume.fire("input");
+      if (!held) byId.volume.fire("change");
     },
     pick: i => byId.bars.children[i].fire("click"),
     choose(name, value) {
@@ -466,4 +480,144 @@ test("All songs is there beside the library, not once the page is moved out of i
   assert.equal(shown("/songs/Renamed/player.html#library"), true);
   assert.equal(shown("/songs/50%25%20%231/player.html", "50% #1"), true);
   assert.equal(shown(`/songs/${encodeURIComponent("Café".normalize("NFD"))}/player.html`, "Café"), true);
+});
+
+/** How loud each part comes out of the speakers, by the pitch of its notes or the name of its recording. */
+function heard(player) {
+  const parts = {}, struck = new Set();
+  for (const { name, node } of player.started) {
+    const note = name ? node : node.to.to;
+    if (struck.has(note)) continue;                   // a harmonic
+    struck.add(note);
+    const pitch = 69 + 12 * Math.log2(node.frequency.value / 440);
+    const part = name ?? { 60: "chords", 72: "melody", 74: "melody", 75: "melody" }[Math.round(pitch)];
+    let level = 1;
+    for (let at = name ? node.to.to : note.to; at !== "speakers"; at = at.to) level *= at.gain?.value ?? 1;
+    parts[part] = level;
+  }
+  return parts;
+}
+const audible = player => Object.entries(heard(player)).filter(([, level]) => level > 0).map(([part]) => part).sort();
+
+test("the volume works on every sound, also while it plays, and full is as loud as before", async () => {
+  const player = open();
+  player.press();
+  player.go(.5);
+  assert.deepEqual(heard(player), { chords: 1, melody: 1 });
+  await player.choose("sound", "original");
+  assert.deepEqual(heard(player), { chords: 0, melody: 0, vocals: 1, instrumental: 1 });
+  player.turn(50, true);
+  const { vocals, instrumental } = heard(player);
+  assert.ok(vocals > 0 && vocals < 1);
+  assert.equal(vocals, instrumental);
+  await player.choose("sound", "piano");
+  player.clickAt(3);
+  player.press();
+  player.press();
+  player.go(1);
+  assert.equal(heard(player).melody, vocals);
+  player.turn(0);
+  assert.deepEqual(audible(player), []);
+});
+
+test("a volume set before the first Play counts", () => {
+  const player = open();
+  player.turn(0);
+  player.press();
+  assert.deepEqual(audible(player), []);
+});
+
+test("the speaker button and M mute, and bring back the level from before", () => {
+  const player = open();
+  const { mute, volume } = player.byId;
+  const icon = () => player.byId["volume-icon"].attributes.d;
+  const high = icon();
+  player.turn(30);
+  const low = icon();
+  assert.equal(volume.attributes["aria-valuetext"], "30%");
+  assert.equal(mute.attributes["aria-label"], "Mute");
+  mute.fire("click");
+  const muted = icon();
+  assert.equal(new Set([high, low, muted]).size, 3);
+  assert.equal(Number(volume.value), 0);
+  assert.equal(mute.attributes["aria-label"], "Unmute");
+  player.key("KeyM");
+  assert.equal(Number(volume.value), 30);
+  assert.equal(icon(), low);
+  player.key("KeyM", "body", { repeat: true });       // held down
+  player.key("KeyM", "body", { metaKey: true });      // minimises the window
+  player.key("KeyM", "input[type=text]");             // typing
+  assert.equal(Number(volume.value), 30);
+  for (const value of [20, 5, 0]) player.turn(value, true);
+  volume.fire("change");                              // dragged down to nothing
+  player.key("KeyM");
+  assert.equal(Number(volume.value), 30);
+});
+
+test("the volume is remembered, but no page opens silent", () => {
+  const storage = {};
+  const level = () => Number(open(song, { storage }).byId.volume.value);
+  assert.equal(level(), 100);
+  const player = open(song, { storage });
+  player.turn(40);
+  assert.equal(level(), 40);
+  player.key("KeyM");
+  assert.equal(level(), 40);
+  for (const key of Object.keys(storage)) storage[key] = "nonsense";
+  assert.equal(level(), 100);
+});
+
+test("Space plays and pauses right after the volume was used", () => {
+  const player = open();
+  player.page.fire("pointerdown");
+  assert.equal(player.key("Space", "button"), true);
+  assert.equal(player.playing, true);
+  player.key("Tab");                                  // the arrows move the slider, so Space is free there
+  assert.equal(player.key("Space", "input[type=range]"), true);
+  assert.equal(player.playing, false);
+});
+
+for (const [sound, parts] of [["backing-melody", ["instrumental", "melody"]], ["voice-chords", ["chords", "vocals"]]]) {
+  test(`${sound} layers the ${parts.join(" and the ")}, whatever the boxes of Piano melody say`, async () => {
+    const player = open();
+    player.byId.melody.checked = player.byId.chords.checked = false;
+    player.press();
+    player.go(1);
+    assert.deepEqual(audible(player), []);
+    await player.choose("sound", sound);
+    assert.equal(player.byId["piano-parts"].hidden, true);
+    assert.deepEqual(audible(player), parts);
+    near(player.shown, .92);
+    near(recordings(player)[0].at - .08, recordings(player)[0].offset, 1e-9);
+    await player.choose("sound", "piano");
+    assert.equal(player.byId["piano-parts"].hidden, false);
+    assert.deepEqual(audible(player), []);
+  });
+}
+
+test("the layered melody follows Simple and Detailed", async () => {
+  const player = open();
+  await player.choose("sound", "backing-melody");
+  player.clickAt(8);
+  player.go(.3);
+  const pitches = () => player.started.map(sound => Math.round(sound.node.frequency.value));
+  const only = Math.round(440 * 2 ** (6 / 12));       // sung at 8.5 in the detailed version alone
+  assert.equal(pitches().includes(only), false);
+  player.choose("version", "detailed");
+  assert.equal(pitches().includes(only), true);
+  assert.deepEqual(audible(player), ["instrumental", "melody"]);
+});
+
+test("only sounds that the song has are offered", () => {
+  const chordsOnly = { ...song, detailed: null, simple: { ...song.simple, events: chordEvents } };
+  const { instrumental } = song.audio;
+  assert.deepEqual(open().offered, ["backing", "original", "piano", "backing-melody", "voice-chords", "voice", "none"]);
+  assert.deepEqual(open(piece).offered, ["backing", "piano", "none"]);
+  assert.deepEqual(open({ ...chordsOnly, audio: { instrumental } }).offered, ["backing", "piano", "none"]);
+  for (const data of [song, piece, chordsOnly]) {
+    const player = open({ ...data, audio: {} });
+    assert.deepEqual(player.offered, ["piano", "none"]);
+    player.press();
+    assert.equal(player.playing, true);
+  }
 });

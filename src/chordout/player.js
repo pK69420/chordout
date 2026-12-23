@@ -10,9 +10,12 @@ const HANDS = ["right", "left"];
 const PIECE = DATA.simple.events.some(e => HANDS.includes(e.part));   // nobody sings, and a piano plays it
 const PIANO = PIECE ? HANDS : ["melody", "chords"];
 const PARTS = [...PIANO, "vocals", "instrumental"];
+// How loud each part of a sound is. The layered ones are turned down so that their sum doesn't clip.
 const MIXES = {
-  backing: ["instrumental"], original: ["instrumental", "vocals"], piano: PIANO,
-  voice: ["vocals"], none: [],
+  backing: { instrumental: 1 }, original: { instrumental: 1, vocals: 1 },
+  piano: Object.fromEntries(PIANO.map(part => [part, 1])),
+  "backing-melody": { instrumental: .6, melody: .5 }, "voice-chords": { vocals: .7, chords: .6 },
+  voice: { vocals: 1 }, none: {},
 };
 // Strength of each harmonic of the piano-like tone, how loud each part is, and how long it fades out.
 const HARMONICS = [1, .4, .18, .07];
@@ -30,7 +33,7 @@ const PLAYABLE = "instrumental" in DATA.audio || EVERYTHING.length > CELLS.lengt
 let version = "simple";
 let first = null, last = null;   // the picked cells, in click order; none means the whole song
 let cursor = 0;                  // the place in the song while nothing plays
-let audio = null;                // the AudioContext and each part's mute
+let audio = null;                // the AudioContext, the volume and each part's level
 let run = null;                  // what is playing
 let mixed = "piano";             // the sound that is heard, a key of MIXES
 let loading = false;
@@ -310,25 +313,54 @@ function openAudio() {
   if (audio) return;
   // The recording's own rate. Otherwise a headset in call mode when the page opens would dull it for good.
   const context = new AudioContext({ sampleRate: 44100 });
+  const volume = context.createGain();
+  volume.gain.value = loudness();
+  volume.connect(context.destination);
   const piano = context.createDynamicsCompressor();
-  piano.connect(context.destination);
+  piano.connect(volume);
   // Stopped by the system, for a call for example: pause, so that Play starts it again.
   context.addEventListener("statechange", () => { if (context.state !== "running") stop(); });
-  audio = { context };
+  audio = { context, volume };
   for (const part of PARTS) {
     audio[part] = context.createGain();
-    audio[part].connect(MIXES.piano.includes(part) ? piano : context.destination);
-    audio[part].gain.value = isOn(part) ? 1 : 0;
+    audio[part].connect(PIANO.includes(part) ? piano : volume);
+    audio[part].gain.value = levelOf(part);
   }
 }
 
-const isOn = part => MIXES[mixed].includes(part) && ($(part)?.checked ?? true);
+// The boxes belong to the piano sound alone.
+const levelOf = part => mixed === "piano" && $(part)?.checked === false ? 0 : MIXES[mixed][part] ?? 0;
 
 function mix() {
   for (const part of audio ? PARTS : []) {
-    audio[part].gain.setTargetAtTime(isOn(part) ? 1 : 0, audio.context.currentTime, .01);
+    audio[part].gain.setTargetAtTime(levelOf(part), audio.context.currentTime, .01);
   }
 }
+
+const VOLUME = "chordout-volume";   // its name in the browser's storage
+let level = 100;                 // the last volume that wasn't silent, for unmuting and the next visit
+try { level = Number(localStorage.getItem(VOLUME)) || 100; } catch { /* storage is off */ }
+
+// Squared, because on a straight scale most of the change would be heard near the bottom of the slider.
+const loudness = () => ($("volume").value / 100) ** 2;
+
+function setVolume(value) {
+  $("volume").value = value;
+  audio?.volume.gain.setTargetAtTime(loudness(), audio.context.currentTime, .01);
+  $("volume").setAttribute("aria-valuetext", `${value}%`);
+  $("volume-icon").setAttribute("d", value === 0 ? "M10.5 6l4 4M14.5 6l-4 4"
+    : `M10 5.7a3.2 3.2 0 0 1 0 4.6${value > 50 ? "M12.2 3.5a6.4 6.4 0 0 1 0 9" : ""}`);
+  $("mute").setAttribute("aria-label", value ? "Mute" : "Unmute");
+  $("mute").title = value ? "Mute (M)" : "Unmute (M)";
+}
+
+/** The slider was let go. Silence isn't kept, so that no page opens without sound. */
+function keepVolume() {
+  level = Number($("volume").value) || level;
+  try { localStorage.setItem(VOLUME, level); } catch { /* storage is off */ }
+}
+
+const mute = () => setVolume(Number($("volume").value) ? 0 : level);
 
 /** From base64. `fetch` can't read it for us: the page may not use the network. */
 function bytes(text) {
@@ -348,7 +380,7 @@ let asked = "piano";             // the sound that was chosen last, perhaps stil
 async function choose(sound) {
   asked = sound;
   $("piano-parts").hidden = sound !== "piano" || !WRITTEN.length;
-  const missing = MIXES[sound].filter(part => part in DATA.audio);
+  const missing = Object.keys(MIXES[sound]).filter(part => part in DATA.audio);
   loading = missing.length > 0;
   $("notice").textContent = loading ? "Loading the recording…" : "";
   showPlaying();
@@ -601,6 +633,10 @@ $("loop").addEventListener("change", () => {
   else if ($("loop").checked) queue();
   else endLoop();
 });
+$("mute").addEventListener("click", mute);
+$("volume").addEventListener("input", () => setVolume(Number($("volume").value)));
+$("volume").addEventListener("change", keepVolume);
+setVolume(level);
 for (const part of ["melody", "chords", ...HANDS]) {
   $(part).closest("label").hidden = !PIANO.includes(part);
   $(part).addEventListener("change", mix);
@@ -625,6 +661,7 @@ document.addEventListener("keydown", event => {
   if (event.key === "Escape" && sheet.open) sheet.close();
   if (event.key === "Tab") byKeyboard = true;
   if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.code === "KeyM" && !event.repeat && !event.target.matches("input[type=text], input[type=search], textarea")) mute();
   spaceTaken = event.code === "Space" && !(byKeyboard && event.target.matches("button, input[type=checkbox]"));
   // By place on the keyboard, so it also works with a Thai layout.
   if (event.code !== "KeyP" && !spaceTaken) return;
@@ -636,8 +673,8 @@ document.addEventListener("keyup", event => { if (event.code === "Space" && spac
 
 for (const radio of document.getElementsByName("sound")) {
   // Nobody sings: the backing track is the song.
-  radio.closest("label").hidden = !SINGS && ["original", "voice"].includes(radio.value)
-    || radio.value === "backing" && !("instrumental" in DATA.audio);
+  radio.closest("label").hidden = !SINGS && !["backing", "piano", "none"].includes(radio.value)
+    || Object.keys(MIXES[radio.value]).some(part => !PIANO.includes(part) && !(part in DATA.audio));
 }
 if (!SINGS) {
   $("backing-label").textContent = "Original song";

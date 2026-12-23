@@ -109,16 +109,20 @@ After you move, rename or delete song folders, make the list again. This convert
 
 - The song moves past a fixed line. What touches the line is what you hear: the chord and the sung note
   there light up. Chords are as wide as they last, and higher notes sit higher.
-- **Sound**, one of five: **Backing track** (no voice), **Original song**, **Piano melody**, **Voice only**
-  or **No sound**. You can change it while it plays. The recording loads when you first choose it.
-  With the piano, **Melody** and **Chords** turn each part on or off.
+- **Sound**, one of seven. You can change it while it plays. The recording loads when you first choose it.
+  - **Backing track** (no voice), **Original song**, **Voice only** or **No sound**.
+  - **Piano melody**: the notes and chords on piano. **Melody** and **Chords** turn each part on or off, for this sound only.
+  - **Backing + melody**: the sung notes on piano over the original backing track.
+  - **Voice + chords**: the original voice over the chords on piano.
+- **Volume**: the slider sets it for every sound, and the speaker button or M mutes. The browser remembers the level for
+  the next song, if it allows that. Muting isn't remembered, so a song never opens silent.
 - Drag or scroll the strip sideways to look ahead or back, and click a point to play from there.
   Pause keeps your place. The button beside Play goes back to the start.
 - Under the strip is the whole song. Click a first and a last bar to pick a section, in either order.
   A third click starts over. With nothing picked, Play covers the whole song. Picking bars stops the sound.
   Clicking the strip outside the section goes back to the whole song.
 - **Loop** repeats the section.
-- **Simple / Detailed** changes the notes on the strip, the piano melody and the sheet music, also while it plays.
+- **Simple / Detailed** changes the notes on the strip, the melody on piano and the sheet music, also while it plays.
 - **Sheet music**, at the top right, opens the pages beside the strip, with **Download PDF**. Escape closes it.
 - Space plays and pauses, and so does P. If you use Tab to get to a button or checkbox, Space works that
   instead, and P still plays and pauses. On the strip, the arrow keys go to the next or previous bar, and Home and End

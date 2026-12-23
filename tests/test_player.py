@@ -119,6 +119,13 @@ def test_recording_is_in_the_page():
     assert data["length"] == 4.5
 
 
+def test_the_volume_is_named_and_starts_full():
+    page = player_html(small())
+    slider = re.search(r'<input type="range" id="volume"[^>]*>', page)[0]
+    assert 'aria-label="Volume"' in slider and 'max="100"' in slider and 'value="100"' in slider
+    assert re.search(r'<button type="button" class="button" id="mute" aria-label="Mute"', page)
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
 def test_playback(tmp_path):
     page = tmp_path / "player.html"
