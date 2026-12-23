@@ -17,7 +17,12 @@ from chordout.names import chord_name, estimate_key, note_name
     # the slash chords of the submission vocabulary that are not above
     ("C:maj/b7", True, "C/Bb"), ("C:min/2", False, "Cm/D"), ("C:min/5", False, "Cm/G"),
     # lv-chordia spells these three roots as flats
-    ("Eb:min7", False, "D#m7"), ("Ab:13", True, "Ab13"), ("B:maj/3", True, "B/Eb"),
+    ("Eb:min7", False, "D#m7"), ("Ab:13", True, "Ab13"), ("B:maj/3", True, "B/D#"),
+    # the bass is spelled from its interval above the root, not from the key
+    ("D:maj/3", True, "D/F#"), ("E:maj/3", True, "E/G#"), ("C:maj/b7", False, "C/Bb"),
+    ("Eb:min/b3", True, "Ebm/Gb"),
+    # that would need F##, so the key's spelling is used
+    ("D#:maj/3", False, "D#/G"),
 ])
 def test_chord_name(label, flats, expected):
     assert chord_name(label, flats) == expected

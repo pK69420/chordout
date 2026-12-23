@@ -10,8 +10,9 @@ QUALITIES = {
     "sus4(b7)": "7sus4", "7": "7", "maj7": "maj7", "min7": "m7", "dim7": "dim7",
     "hdim7": "m7b5", "9": "9", "maj9": "maj9", "min9": "m9", "11": "11", "13": "13",
 }
-# Semitones above the root of the bass note in a slash chord.
-DEGREES = {"2": 2, "b3": 3, "3": 4, "5": 7, "b7": 10}
+# The bass note of a slash chord: (letters, semitones) above the root.
+DEGREES = {"2": (1, 2), "b3": (2, 3), "3": (2, 4), "5": (4, 7), "b7": (6, 10)}
+LETTERS = "CDEFGAB"
 
 # Krumhansl-Kessler profiles, from the tonic.
 MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
@@ -29,8 +30,19 @@ def chord_name(label: str, flats: bool) -> str:
     pitch = "C D EF G A B".index(root[0]) + root.count("#") - root.count("b")
     name = names[pitch % 12] + QUALITIES.get(quality, f"({quality})")
     if degree:
-        name += "/" + names[(pitch + DEGREES[degree]) % 12]
+        name += "/" + bass_name(names[pitch % 12], degree, flats)
     return name
+
+
+def bass_name(root: str, degree: str, flats: bool) -> str:
+    """Spelled by its interval above the root; by `flats` if that needs a double accidental."""
+    steps, semitones = DEGREES[degree]
+    pitch = (SHARPS if "#" in root else FLATS).index(root) + semitones
+    letter = LETTERS[(LETTERS.index(root[0]) + steps) % 7]
+    shift = (pitch - SHARPS.index(letter) + 6) % 12 - 6
+    if abs(shift) > 1:
+        return (FLATS if flats else SHARPS)[pitch % 12]
+    return letter + {-1: "b", 0: "", 1: "#"}[shift]
 
 
 def note_name(midi: int, flats: bool) -> str:
