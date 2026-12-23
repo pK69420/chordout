@@ -25,7 +25,7 @@ def _nearest(beats: list[float], time: float) -> int:
     return min(range(len(beats)), key=lambda i: abs(beats[i] - time))
 
 
-def _grid_end(beats: list[float]) -> float:
+def grid_end(beats: list[float]) -> float:
     """The last beat lasts as long as a typical one."""
     return beats[-1] + median([b - a for a, b in zip(beats, beats[1:])] or [0])
 
@@ -78,7 +78,7 @@ def snap_chords(chords: list[Chord], beats: list[float]) -> dict[int, str]:
     """Beat index to label, for the beats where the chord changes."""
     if not beats:
         return {}
-    end = _grid_end(beats)
+    end = grid_end(beats)
     won: dict[int, tuple[float, str]] = {}
     for chord in chords:
         if len(beats) > 1 and chord.start >= end:
@@ -104,16 +104,16 @@ def bar_starts(beats: list[float], downbeats: list[float]) -> list[int]:
     return sorted({0} | {_nearest(beats, time) for time in downbeats})
 
 
-def _has_bars(song: Song) -> bool:
+def has_bars(song: Song) -> bool:
     return len(song.beats) >= 2 and bool(song.downbeats)
 
 
 def cells(song: Song) -> list[Cell]:
     """One per bar, or one per chord when there are no bars."""
-    if _has_bars(song):
+    if has_bars(song):
         changes = snap_chords(song.chords, song.beats)
         starts = bar_starts(song.beats, song.downbeats)
-        times = [*song.beats, _grid_end(song.beats)]
+        times = [*song.beats, grid_end(song.beats)]
         out = []
         label = "N"
         for first, after in zip(starts, [*starts[1:], len(song.beats)]):
@@ -144,7 +144,7 @@ def render_sheet(song: Song) -> str:
         header += f"    Tempo: {song.tempo:.0f}"
     bars = cells(song)
     blocks = [header]
-    if _has_bars(song):
+    if has_bars(song):
         widths = [max(len(text) for c in bars[i::4] for text in (c.chords, c.notes))
                   for i in range(min(4, len(bars)))]
         for i in range(0, len(bars), 4):

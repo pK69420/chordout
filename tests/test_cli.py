@@ -19,6 +19,12 @@ def stems(seed=0):   # vocals and instrumental, one second of stereo noise each
     return np.random.default_rng(seed).normal(0, .1, (2, 2, 44100)).astype("float32")
 
 
+@pytest.fixture(autouse=True)
+def lilypond(monkeypatch):      # present, but never run
+    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(cli, "engrave", lambda ly, folder: ["<svg/>"])
+
+
 @pytest.fixture
 def mp3(tmp_path, monkeypatch):
     path = tmp_path / "เพลง v1.2.mp3"
@@ -31,6 +37,14 @@ def mp3(tmp_path, monkeypatch):
 @pytest.fixture
 def mp3_without_notes(mp3, monkeypatch):
     monkeypatch.setattr(cli, "analyse", lambda p: (small_song(p.stem, []), *stems(), 44100))
+    return mp3
+
+
+@pytest.fixture
+def mp3_without_bars(mp3, monkeypatch):
+    song = small_song(mp3.stem, [])
+    song.downbeats = []
+    monkeypatch.setattr(cli, "analyse", lambda p: (song, *stems(), 44100))
     return mp3
 
 
@@ -214,3 +228,36 @@ def test_interrupted_save_leaves_nothing(mp3, monkeypatch, error):
     with pytest.raises(error):
         main([str(mp3)])
     assert list(mp3.parent.iterdir()) == [mp3]
+
+
+def test_missing_lilypond_stops_first(mp3, monkeypatch, capsys):
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    assert main([str(mp3)]) == 1
+    assert "brew install lilypond" in capsys.readouterr().err
+    assert list(mp3.parent.iterdir()) == [mp3]
+
+
+def test_other_problems_are_reported_before_missing_lilypond(mp3, monkeypatch, capsys):
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    assert main([str(mp3.parent / "no.mp3")]) == 1
+    assert "not found" in capsys.readouterr().err
+    (mp3.parent / "เพลง v1.2").mkdir()
+    assert main([str(mp3)]) == 1
+    assert "already exists" in capsys.readouterr().err
+
+
+def test_no_bars_skips_sheet_music(mp3_without_bars, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "engrave", lambda ly, folder: pytest.fail("should not run"))
+    assert main([str(mp3_without_bars)]) == 0
+    assert "No bars found" in capsys.readouterr().out
+
+
+def test_lilypond_failure_keeps_the_rest(mp3, monkeypatch, capsys):
+    def fail(ly, folder):
+        (folder / "sheet.ly").write_text(ly)
+        raise RuntimeError("bad")
+    monkeypatch.setattr(cli, "engrave", fail)
+    assert main([str(mp3)]) == 0
+    names = {p.name for p in (mp3.parent / "เพลง v1.2").iterdir()}
+    assert {"chords.txt", "sheet.ly"} <= names and "sheet.pdf" not in names
+    assert "sheet music" in capsys.readouterr().err

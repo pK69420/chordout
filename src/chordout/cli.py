@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import shutil
 import sys
 import tempfile
 import warnings
@@ -15,9 +16,10 @@ import numpy as np
 import soundfile
 
 from chordout import models
+from chordout.lily import engrave, to_lilypond
 from chordout.melody import has_singing, transcribe, write_midi
 from chordout.names import chord_pitches, estimate_key
-from chordout.sheet import even_bars, even_beats, render_sheet
+from chordout.sheet import even_bars, even_beats, has_bars, render_sheet
 from chordout.song import Chord, Song
 
 SILENCE = 1e-3  # peak level, about -60 dB
@@ -102,7 +104,7 @@ def analyse(path: Path) -> tuple[Song, np.ndarray, np.ndarray, int]:
 def save(
     song: Song, vocals: np.ndarray, instrumental: np.ndarray, sr: int, folder: Path
 ) -> None:
-    """All files or none: build beside the target, then rename into place."""
+    """All files or none, except the sheet music: build beside the target, then rename into place."""
     with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".chordout-") as temporary:
         out = Path(temporary) / "out"
         out.mkdir()
@@ -113,6 +115,11 @@ def save(
             write_midi(song.notes, song.tempo, out / "melody.mid")
         soundfile.write(out / "vocals.wav", vocals.T, sr)
         soundfile.write(out / "instrumental.wav", instrumental.T, sr)
+        if has_bars(song):
+            try:
+                engrave(to_lilypond(song), out)
+            except RuntimeError as error:
+                print(f"chordout: no sheet music PDF, LilyPond failed: {error}", file=sys.stderr)
         out.rename(folder)
 
 
@@ -128,9 +135,13 @@ def main(argv: list[str] | None = None) -> int:
             raise InputError(f"{path} has no extension; add one, such as .mp3")
         if folder.exists():
             raise InputError(f"{folder} already exists; move or rename it first")
+        if not shutil.which("lilypond"):
+            raise InputError("LilyPond is not installed; run: brew install lilypond")
         song, vocals, instrumental, sr = analyse(path)
         if not song.notes:
             _say("No singing found, so there is no melody.")
+        if not has_bars(song):
+            _say("No bars found, so there is no sheet music.")
         _say("Writing files...")
         save(song, vocals, instrumental, sr, folder)
     except InputError as error:

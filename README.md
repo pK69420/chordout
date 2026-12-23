@@ -1,15 +1,17 @@
 # chordout
 
 Turns a song into a bar-by-bar chord sheet with detailed chords such as Cmaj7 and Am9.
-It also writes down the sung melody and separates the voice from the instruments.
+It also writes down the sung melody, prints both as sheet music, and separates the voice from
+the instruments.
 
 It runs on Apple Silicon Macs. Your audio stays on the Mac. The first run downloads two models.
 After that it works offline. When online, it checks huggingface.co for a newer voice model.
 
 ## Install
 
-You need [uv](https://docs.astral.sh/uv/).
+You need [uv](https://docs.astral.sh/uv/) and [Homebrew](https://brew.sh/).
 
+    brew install lilypond
     uv sync
 
 ## Use
@@ -21,12 +23,16 @@ This creates a folder `My Song/` beside the MP3:
 | File | Contents |
 |---|---|
 | `chords.txt` | the chord sheet: four bars per row, a dot for each beat on which the chord continues, with the sung notes below |
+| `sheet.pdf` | sheet music: the sung melody on a staff, with chord names above |
+| `sheet.ly` | the LilyPond script behind it. Correct it by hand, then run `lilypond sheet.ly` |
 | `song.json` | the same results as data, with times in seconds |
 | `melody.mid` | the sung melody as piano notes |
 | `vocals.wav` | the voice alone |
 | `instrumental.wav` | everything except the voice |
 
-If nobody sings, there is no Voice line and no `melody.mid`.
+If nobody sings, there is no Voice line and no `melody.mid`. The staff is then empty.
+If no bars are found, there is no sheet music.
+If LilyPond fails, you get a warning and every file except `sheet.pdf`.
 
 If the folder already exists, chordout stops and leaves it alone.
 
@@ -44,4 +50,10 @@ If the folder already exists, chordout stops and leaves it alone.
 - Repeated notes on one pitch with no gap between them become one long note.
 - The melody is one line. Harmonies and backing vocals can confuse it.
 - Notes follow the singer's own tuning, so a singer far off pitch can come out a semitone too high or low.
+- Sheet music rounds notes to the nearest sixteenth. Triplets and swing come out as sixteenths, and
+  6/8 songs may get another time signature. If two notes round to the same start, only the longer is printed.
+- Sung notes start and stop loosely, so the staff has many short notes and rests. It is a draft to
+  tidy, not a finished score.
+- Sharps or flats are chosen once for the whole song, so some notes have an unusual spelling, such as A# for Bb.
+- Notes before the first beat or after the last are not in the sheet music.
 - The file name needs an extension, such as `.mp3`.
