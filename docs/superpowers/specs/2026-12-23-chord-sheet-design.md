@@ -133,6 +133,7 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
    - Skip all of this where the voice track is only faint leakage. Drop notes under 50 ms.
    - Remove the singer's overall tuning offset, then round to semitones. If the notes don't agree on an offset (rap, speech), remove none.
    - Drop fake leaps: notes of 0.2 s or less, 8 or more semitones from the notes around them, where the pitch was unsure. Confident high notes stay.
+   - **Transitions (user request):** a short note, under 0.16 s in the simple melody and 0.08 s in the detailed one, joins a touching neighbour at most 2 semitones away if the voice shows no new syllable there: loudness dips under 6 dB, and no clear attack. The weakest break joins first, the longer note gives the pitch, and no time is lost. A note that was joined, or that took one in, joins no further, so at most three become one. This runs on the notes as sung, before they are moved to the beat.
    - Write MIDI with `pretty_midi`, which `lv-chordia` already installs.
    - Some syllables are still missed and some notes cut in two; the user prefers extra notes to missing ones. A short real leap with an unsure pitch can be dropped, and a confident wrong one can stay.
    **Piano pieces:** without singing, `transkun` 2.0.1 (MIT licence, weights in the package) finds the notes of the whole recording. Our code does the rest:

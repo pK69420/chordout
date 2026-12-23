@@ -92,6 +92,73 @@ def test_vibrato_and_slides_are_no_attacks(semitones):
     assert pitches([(0.0, 3.0, 57.0)], voice=voice) == both(57)
 
 
+def simple(*args, **kwargs):
+    return [(n.start, n.end, n.midi) for n in melodies(*args, **kwargs)[1]]
+
+
+def spoken(*levels):   # one held tone, (seconds, level) after the other
+    level = np.concatenate([np.full(round(seconds * SR), level) for seconds, level in levels])
+    return tone(len(level) / SR) * level
+
+
+def test_short_note_inside_a_syllable_joins_the_long_one():
+    assert simple(in_a_row((58, .13), (59, .4)), voice=tone(1)) == [(0, .53, 59)]
+    assert simple(in_a_row((59, .4), (57, .13)), voice=tone(1)) == [(0, .53, 59)]
+
+
+def test_two_short_notes_take_the_pitch_of_the_longer():
+    assert simple(in_a_row((58, .1), (59, .13)), voice=tone(1)) == [(0, .23, 59)]
+
+
+def test_transition_joins_across_the_weaker_break():
+    softer = .02, .6     # about 4 dB down
+    before = spoken((.39, 1), softer, (1, 1))
+    after = spoken((.49, 1), softer, (1, 1))
+    row = in_a_row((60, .4), (61, .1), (62, .4))
+    assert simple(row, voice=before) == [(0, .4, 60), (.4, .9, 62)]
+    assert simple(row, voice=after) == [(0, .5, 60), (.5, .9, 62)]
+
+
+def test_transition_between_two_long_notes_does_not_join_them():
+    assert len(simple(in_a_row((60, .4), (60, .1), (60, .4)), voice=tone(1))) == 2
+
+
+def test_fast_syllables_on_one_pitch_stay():
+    voice = spoken(*[(.1, 1), (.03, .1)] * 6)
+    row = in_a_row(*[(57, .13)] * 6)
+    assert [n[2] for n in simple(row, voice=voice)] == [57] * 6
+
+
+def test_short_syllable_with_an_attack_but_no_dip_stays():
+    dull = np.sin(2 * np.pi * 220 * np.arange(round(.3 * SR)) / SR)
+    bright = tone(1)
+    voice = np.concatenate([dull * bright.std() / dull.std(), bright])
+    assert simple([(0.0, .3, 57.0), (.3, .42, 57.0)], voice=voice) == [(0, .3, 57), (.3, .42, 57)]
+
+
+@pytest.mark.parametrize("notes", [
+    [(0.0, .1, 60.0), (.1, .5, 63.0)],     # a real step, not a slide into the note
+    [(0.0, .1, 60.0), (.16, .5, 60.0)],    # a rest between them
+    [(0.0, .16, 60.0), (.16, .5, 60.0)],   # long enough for a syllable
+])
+def test_not_a_transition(notes):
+    assert len(simple(notes, voice=tone(1))) == 2
+
+
+def test_run_of_short_notes_does_not_become_one_long_note():
+    row = in_a_row(*[(60 + i, .1) for i in range(9)])
+    found = simple(row, voice=tone(1))
+    assert len(found) >= 3
+    assert all(end - start < .31 for start, end, _ in found)
+    assert found[0][0] == 0 and found[-1][1] == pytest.approx(.9)
+    assert all(a[1] == b[0] for a, b in zip(found, found[1:]))   # no time is lost
+
+
+def test_detailed_melody_joins_only_the_shortest():
+    detailed = melodies(in_a_row((59, .1), (60, .4), (61, .07)), voice=tone(1))[0]
+    assert detailed == [Note(0, .1, 59), Note(.1, .57, 60)]
+
+
 def test_pitch_comes_from_the_tracker():
     assert pitches([(0.0, .48, 48.0)], pitch=track([60] * 40)) == both(60)
 
@@ -162,7 +229,7 @@ def test_simple_notes_that_are_all_fake_are_no_singing():
 
 
 def test_blips_are_dropped():
-    assert pitches(in_a_row((60, .48), (62, .04), (64, .05), (65, .48))) == both(60, 64, 65)
+    assert pitches(in_a_row((60, .48), (62, .04), (64, .05), (67, .48))) == both(60, 64, 67)
 
 
 def test_notes_are_plain_ordered_and_do_not_overlap():

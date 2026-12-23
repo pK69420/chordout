@@ -1,5 +1,6 @@
 """The sung voice to notes, and notes to MIDI."""
 
+from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 from statistics import median
@@ -26,6 +27,15 @@ SURE = 0.5  # swift-f0's confidence that a frame is sung
 CLOSE_SEMITONES = 1.5
 STEADY_SEMITONES = 0.5
 STEADY_SHARE = 0.7
+# A shorter note than this, in seconds, can be a slide between two notes of one syllable. Detailed keeps more of them.
+SIMPLE_TRANSITION = 0.16
+DETAILED_TRANSITION = 0.08
+TRANSITION_SEMITONES = 2
+TOUCHING = 0.05  # seconds; a smaller gap is no rest
+# A new syllable shows as this dip in loudness, in dB, or this much new sound: most attacks have 4.5.
+CLEAR_DIP = 6
+CLEAR_ATTACK = 4
+RATE, HOP = 22050, 128  # for the loudness and the attacks
 # How well notes agree on a tuning, 0 to 1. Measured: singing 0.25 and up, speech 0.17 at most.
 IN_TUNE = 0.2
 # A leap that is short, far from the notes around it and unsure is a wrong pitch, not singing.
@@ -108,17 +118,19 @@ def _join(phrases: list[list[Sung]], spans: list[tuple[int, int]], sr: int) -> l
     return joined
 
 
-def _attacks(voice: np.ndarray, sr: int) -> np.ndarray:
-    """Seconds at which the voice's spectrum (FFT) clearly gains new sound, as at a new syllable."""
-    rate, hop = 22050, 128
-    voice = librosa.resample(voice, orig_sr=sr, target_sr=rate)
+def _new_sound(voice: np.ndarray) -> np.ndarray:
+    """How much the spectrum (FFT) of a voice at RATE gains at each HOP."""
     mel = librosa.feature.melspectrogram(
-        y=voice, sr=rate, n_fft=1024, hop_length=hop, n_mels=96, fmin=80, fmax=9000)
+        y=voice, sr=RATE, n_fft=1024, hop_length=HOP, n_mels=96, fmin=80, fmax=9000)
     mel = librosa.power_to_db(mel, ref=np.max, top_db=60)
     # Neighbouring bands count as the same sound, so a slide or vibrato is no attack.
-    flux = librosa.onset.onset_strength(S=mel, sr=rate, hop_length=hop, lag=4, max_size=3, center=False)
-    peaks = librosa.util.peak_pick(flux, pre_max=6, post_max=6, pre_avg=20, post_avg=20, delta=1, wait=12)
-    return peaks[flux[peaks] > 2] * hop / rate
+    return librosa.onset.onset_strength(S=mel, sr=RATE, hop_length=HOP, lag=4, max_size=3, center=False)
+
+
+def _attacks(gain: np.ndarray) -> np.ndarray:
+    """Seconds at which the voice clearly gains new sound, as at a new syllable."""
+    peaks = librosa.util.peak_pick(gain, pre_max=6, post_max=6, pre_avg=20, post_avg=20, delta=1, wait=12)
+    return peaks[gain[peaks] > 2] * HOP / RATE
 
 
 def _split(notes: list[Sung], attacks: np.ndarray) -> list[Sung]:
@@ -147,6 +159,37 @@ def _sung_pitch(start: float, end: float, midi: float, pitch) -> float:
     return found
 
 
+def _dip(time: float, loudness: np.ndarray) -> float:
+    """How far, in dB, the voice drops around `time`, below the softer of its two sides."""
+    at = round(time * RATE / HOP)
+    first = max(0, at - 9)  # about 50 ms before to 40 ms after
+    low = first + int(loudness[first : at + 7].argmin())
+    return min(loudness[max(0, low - 14) : low + 1].max(), loudness[low : low + 15].max()) - loudness[low]
+
+
+def _join_transitions(notes: list[Note], limit: float, loudness: np.ndarray, gain: np.ndarray) -> list[Note]:
+    """The notes, with each one shorter than `limit` that starts or ends no syllable of its own joined to a neighbour."""
+    lengths = [round(note.end - note.start, 3) for note in notes]
+    breaks = []
+    for i, (note, following) in enumerate(pairwise(notes)):
+        if (min(lengths[i : i + 2]) < limit and following.start - note.end < TOUCHING
+                and abs(note.midi - following.midi) <= TRANSITION_SEMITONES):
+            dip, at = _dip(following.start, loudness), round(following.start * RATE / HOP)
+            if dip < CLEAR_DIP and gain[max(0, at - 6) : at + 7].max() < CLEAR_ATTACK:
+                breaks.append((dip, i))
+    # The weakest breaks go first. A note that was joined, or that others joined, joins no further,
+    # so one note takes in at most its two neighbours and a run never becomes one long note.
+    joined, spans = set(), {}
+    for _, i in sorted(breaks):
+        short, long = sorted((i, i + 1), key=lambda j: lengths[j])
+        if short not in joined and short not in spans and long not in joined:
+            joined.add(short)
+            first, last = spans.get(long, (long, long))
+            spans[long] = min(first, short), max(last, short)
+    return [replace(note, start=notes[spans[i][0]].start, end=notes[spans[i][1]].end) if i in spans else note
+            for i, note in enumerate(notes) if i not in joined]
+
+
 def transcribe(
     voice: np.ndarray, sr: int, pitch, spans: list[tuple[int, int]],
     detailed: list[list[Sung]], simple: list[list[Sung]],
@@ -155,7 +198,10 @@ def transcribe(
 
     `pitch` is its `models.track_pitch`; `detailed` and `simple` are from `models.split_notes` for `spans`.
     """
-    attacks = _attacks(voice, sr)
+    voice = librosa.resample(voice, orig_sr=sr, target_sr=RATE)
+    gain = _new_sound(voice)
+    attacks = _attacks(gain)
+    loudness = librosa.amplitude_to_db(librosa.feature.rms(y=voice, frame_length=512, hop_length=HOP)[0], ref=np.max)
 
     def pitched(notes: list[Sung]) -> list[Sung]:
         return [(start, end, _sung_pitch(start, end, midi, pitch)) for start, end, midi in notes]
@@ -164,11 +210,12 @@ def transcribe(
     detailed, simple = (pitched(_split(pitched(_join(notes, spans, sr)), attacks)) for notes in (detailed, simple))
     tuning = _tuning(detailed)
 
-    def named(sung: list[Sung]) -> list[Note]:
+    def named(sung: list[Sung], transition: float) -> list[Note]:
         notes = [Note(start, end, round(midi - tuning)) for start, end, midi in sung]
-        return [note for i, note in enumerate(notes) if not _is_fake(notes, i, pitch.confidence)]
+        notes = [note for i, note in enumerate(notes) if not _is_fake(notes, i, pitch.confidence)]
+        return _join_transitions(notes, transition, loudness, gain)
 
-    melodies = named(detailed), named(simple)
+    melodies = named(detailed, DETAILED_TRANSITION), named(simple, SIMPLE_TRANSITION)
     # A voice too weak for one simple note is not singing.
     return melodies if melodies[1] else ([], [])
 

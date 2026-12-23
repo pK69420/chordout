@@ -435,7 +435,7 @@ def test_analyse_snaps_the_melody_to_beats_and_chords(tmp_path, singer, monkeypa
 
 @pytest.mark.parametrize("sung", [
     [(1.0, 1.9, 69.0), (1.95, 2.02, 69.0)],                         # in the last sixteenth
-    [(1.0, 1.9, 69.0), (1.9, 1.95, 69.0), (1.95, 2.0, 69.0)],
+    [(1.0, 1.9, 69.0), (1.9, 1.95, 72.0), (1.95, 2.0, 69.0)],
     [(.05, .2, 69.0), (.2, .4, 69.0), (1.0, 1.5, 69.0)],            # before the first beat
     [(.33, .51, 69.0), (1.0, 1.5, 69.0)],                           # and only just over it
     [(1.0, 1.5, 69.0), (3.1, 3.4, 69.0)],                           # long after the last

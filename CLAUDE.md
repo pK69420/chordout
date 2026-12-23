@@ -14,7 +14,7 @@ a MIDI melody, and the isolated voice and instrumental as audio.
 
 The melody has two versions: detailed (keeps quick slides and ornaments) and simple (easier to follow, the default).
 `split_notes` in `models.py` finds the notes of both; they differ in how sure the model must be of a note edge.
-`transcribe` in `melody.py` cuts them at new attacks and gives them their pitch.
+`transcribe` in `melody.py` cuts them at new attacks, gives them their pitch and joins transitions inside a syllable.
 For a piano piece, `piano.py` divides the notes over the hands and gives them their written lengths.
 
 ## Tech stack
