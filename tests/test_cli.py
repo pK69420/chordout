@@ -44,7 +44,8 @@ def fake_engrave(ly, folder, name="sheet"):
 
 
 # A scoop up to middle C: two notes in the detailed melody, one in the simple one.
-SCOOP = [Note(0.0, 0.1, 59), Note(0.1, 0.5, 60)], [Note(0.0, 0.5, 60)]
+SCOOP = ([Note(0.0, 0.125, 59, (0.01, 0.1)), Note(0.125, 0.5, 60, (0.1, 0.48))],
+         [Note(0.0, 0.5, 60, (0.01, 0.48))])
 
 
 @pytest.fixture
@@ -167,7 +168,7 @@ def test_simple_and_detailed_melody_in_their_files(mp3_with_scoop):
     folder = mp3_with_scoop.parent / "เพลง v1.2"
     data = json.loads((folder / "song.json").read_text(encoding="utf-8"))
     assert [n["midi"] for n in data["notes"]] == [59, 60]
-    assert data["simple_notes"] == [{"start": 0.0, "end": 0.5, "midi": 60}]
+    assert data["simple_notes"] == [{"start": 0.0, "end": 0.5, "midi": 60, "heard": [0.01, 0.48]}]
     assert "simple" not in data
     voice = (folder / "chords.txt").read_text(encoding="utf-8").partition("Voice")[2]
     assert "C4" in voice and "B3" not in voice
@@ -176,18 +177,6 @@ def test_simple_and_detailed_melody_in_their_files(mp3_with_scoop):
         assert [n.pitch for n in midi.instruments[0].notes] == pitches
     assert "b16" not in (folder / "sheet.ly").read_text(encoding="utf-8")
     assert "b16" in (folder / "sheet-detailed.ly").read_text(encoding="utf-8")
-
-
-def test_only_the_simple_sheet_is_rounded_to_eighths(mp3, monkeypatch):
-    held = [Note(0.0, 0.625, 60)]      # five sixteenths
-    monkeypatch.setattr(cli, "analyse", lambda p: (small_song(p.stem, held), *stems(), 44100))
-    main([str(mp3)])
-    folder = mp3.parent / "เพลง v1.2"
-    assert "c'16" not in (folder / "sheet.ly").read_text(encoding="utf-8")
-    assert "c'16" in (folder / "sheet-detailed.ly").read_text(encoding="utf-8")
-    assert json.loads((folder / "song.json").read_text(encoding="utf-8"))["simple_notes"][0]["end"] == 0.625
-    midi = pretty_midi.PrettyMIDI(str(folder / "melody.mid"))
-    assert midi.instruments[0].notes[0].end == pytest.approx(0.625, abs=.01)
 
 
 def test_separated_audio_is_stereo_and_not_swapped(mp3):
@@ -375,8 +364,30 @@ def test_analyse_evens_the_beats_and_bars(tmp_path, no_models, monkeypatch):
     monkeypatch.setattr(models, "find_beats", lambda audio, sr: (beats, [0.0, 2.0, 4.0, 6.0]))
     song = cli.analyse(wav(tmp_path / "tone.wav"))[0]
     assert song.beats == [i / 2 for i in range(17)]
-    assert song.downbeats == [0.0, 2.0, 4.0, 6.0]     # bars of four now, so nothing to merge
+    assert song.downbeats == [0.0, 2.0, 4.0, 6.0, 8.0]
     assert song.tempo == pytest.approx(120)
+
+
+@pytest.fixture
+def singer(no_models, monkeypatch):     # two notes; the second starts a little before the chord at 1 s
+    monkeypatch.setattr(models, "separate", lambda path: (*stems(), 44100))
+    monkeypatch.setattr(models, "track_pitch", lambda audio, sr: unsure(130))
+    monkeypatch.setattr(models, "split_notes", lambda *args: ([[(.27, .92, 69.0), (.92, 1.98, 69.0)]],) * 2)
+    monkeypatch.setattr(models, "recognise_chords",
+                        lambda path: [Chord(0, 1.02, "C:maj"), Chord(1.02, 2, "G:7")])
+
+
+def test_analyse_snaps_the_melody_to_beats_and_chords(tmp_path, singer, monkeypatch):
+    monkeypatch.setattr(models, "find_beats", lambda audio, sr: ([0.0, 0.5, 1.0, 1.5], [0.0, 1.0]))
+    song = cli.analyse(wav(tmp_path / "tone.wav"))[0]
+    assert song.meter == 4 and song.downbeats == [0.0]
+    assert song.notes == song.simple == [Note(.25, 1.0, 69, (.27, .92)), Note(1.0, 2.0, 69, (.92, 1.98))]
+
+
+def test_melody_without_bars_is_not_snapped(tmp_path, singer):
+    song = cli.analyse(wav(tmp_path / "tone.wav"))[0]
+    assert song.meter is None
+    assert song.notes == song.simple == [Note(.27, .92, 69), Note(.92, 1.98, 69)]
 
 
 @pytest.mark.parametrize("error", [KeyboardInterrupt, OSError])

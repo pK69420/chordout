@@ -2,8 +2,7 @@ import dataclasses
 
 import pytest
 
-from chordout.sheet import (Cell, bar_starts, cells, even_bars, even_beats, render_sheet,
-                            snap_chords)
+from chordout.sheet import Cell, bar_starts, cells, even_beats, render_sheet, snap_chords
 from chordout.song import Chord, Note, Song
 
 
@@ -27,6 +26,10 @@ Voice  | E4 G4 A4  | B4 G4       | A4 C5        | B4      |
 
 def test_no_singing_has_no_voice_line():
     assert "Voice" not in render_sheet(song(notes=[]))
+
+def test_time_signature_is_an_estimate():
+    assert render_sheet(song(meter=4)).startswith(
+        "My Song        Key: C (estimated)    Time: 4/4 (estimated)    Tempo: 60\n")
 
 def test_held_chord_is_repeated_at_each_bar():
     assert "| Am . . . | Am . . . |" in render_sheet(song(chords=[Chord(0, 16, "A:min")], notes=[]))
@@ -100,31 +103,6 @@ def test_long_pause_is_not_filled():
 @pytest.mark.parametrize("beats", [[], [1.0]])
 def test_too_few_beats_to_even(beats):
     assert even_beats(beats) == beats
-    assert even_bars(beats, []) == []
-    assert even_bars(beats, beats) == beats
-
-def bars(*lengths, pickup=0):
-    """Beats one second apart, and a downbeat at the start of each bar."""
-    beats = [float(i) for i in range(pickup + sum(lengths))]
-    return beats, [float(pickup + sum(lengths[:i])) for i in range(len(lengths))]
-
-def test_two_half_bars_are_merged():
-    assert even_bars(*bars(4, 4, 2, 2, 4)) == [0.0, 4.0, 8.0, 12.0]
-
-@pytest.mark.parametrize("lengths, pickup", [
-    ((3, 3, 3, 3), 0),          # waltz
-    ((3, 3, 3), 1),
-    ((4, 4, 4), 2),
-    ((2, 4, 4, 4), 2),          # a pickup does not pair with a half bar
-    ((4, 2, 4, 4), 0),          # a lone half bar
-    ((4, 1, 1, 4, 5, 4), 0),
-])
-def test_other_bars_are_left_alone(lengths, pickup):
-    beats, downbeats = bars(*lengths, pickup=pickup)
-    assert even_bars(beats, downbeats) == downbeats
-
-def test_kept_downbeats_are_beats():
-    assert even_bars([0., 1., 2., 3.], [0.02, 1.97]) == [0.0, 2.0]
 
 @pytest.mark.parametrize("gaps", [
     [.6] * 180 + [.3] * 20,      # a few quick beats in a song at 100 BPM

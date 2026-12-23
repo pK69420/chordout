@@ -4,18 +4,19 @@ import os
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from itertools import pairwise
 from pathlib import Path
 from statistics import median
 
 import numpy as np
 
 from chordout.names import QUALITIES, chord_name, note_name
+from chordout.rhythm import STEPS
 from chordout.sheet import bar_starts, grid_end, snap_chords
 from chordout.song import Note, Song
 
-STEPS = 4  # per beat; a beat is a quarter note
-EIGHTH = STEPS // 2  # what the simple sheet rounds to
-DURATIONS = {16: "1", 12: "2.", 8: "2", 6: "4.", 4: "4", 3: "8.", 2: "8", 1: "16"}
+# In steps; a beat is a quarter note.
+DURATIONS = {96: "1", 72: "2.", 48: "2", 36: "4.", 24: "4", 18: "8.", 12: "8", 9: "16.", 6: "16", 3: "32"}
 # How chords are entered in LilyPond, by our quality.
 MODIFIERS = {quality: ":" + name for quality, name in QUALITIES.items()} | {
     "maj": "", "hdim7": ":m7.5-",
@@ -28,7 +29,7 @@ SCRIPT = r"""\version "2.26.0"
 \language "english"
 
 \header {
-  title = %(title)s
+  title = %(title)s%(meter)s
   tagline = ##f
 }
 
@@ -41,8 +42,9 @@ SCRIPT = r"""\version "2.26.0"
 
 \paper {
   markup-system-spacing.padding = #3  %% room between the title and the first chords
-  bookTitleMarkup = \markup \fill-line {
-    \shrink-to-page \huge \larger \larger \bold \fromproperty #'header:title
+  bookTitleMarkup = \markup \column {
+    \fill-line { \shrink-to-page \huge \larger \larger \bold \fromproperty #'header:title }
+    \small \fromproperty #'header:meter
   }
 }
 
@@ -83,7 +85,8 @@ def _durations(steps: int, start: int = 0) -> list[str]:
     """From `start`, stopping at the next beat when that is off the beat, so the beat stays visible."""
     to_beat = min(steps, -start % STEPS)
     if to_beat:
-        return [DURATIONS[to_beat], *_durations(steps - to_beat)]
+        # The shortest first, so that the rest falls on a plainer step.
+        return [*reversed(_durations(to_beat)), *_durations(steps - to_beat)]
     out = []
     for size, name in DURATIONS.items():
         out += [name] * (steps // size)
@@ -91,31 +94,15 @@ def _durations(steps: int, start: int = 0) -> list[str]:
     return out
 
 
-def quantise(notes: list[Note], beats: list[float], unit: int = 1) -> list[tuple[int, int, int]]:
-    """Notes as (start, length, midi) in sixteenths from the first beat, one at a time.
-
-    Starts and ends fall on multiples of `unit` sixteenths.
-    """
+def steps(notes: list[Note], beats: list[float]) -> list[tuple[int, int, int]]:
+    """Snapped notes as (start, length, midi) in steps from the first beat, without any outside the beats."""
     grid = [*beats, grid_end(beats)]
-    total = STEPS * len(beats)
-
-    def step(time: float) -> int:
-        return unit * round(STEPS / unit * float(np.interp(time, grid, range(len(grid)))))
-
-    longest: dict[int, Note] = {}
-    for note in notes:
-        start = step(note.start)
-        if note.end <= grid[0] or start >= total:
-            continue
-        if start not in longest or note.end - note.start > longest[start].end - longest[start].start:
-            longest[start] = note
-    starts = sorted(longest)
     row = []
-    for start, after in zip(starts, [*starts[1:], total]):
-        end = min(max(step(longest[start].end), start + unit), after)
-        if after - end == 1 and after < total:  # a breath too short to be worth a rest
-            end = after
-        row.append((start, end - start, longest[start].midi))
+    for note in notes:
+        start, end = (round(STEPS * float(np.interp(time, grid, range(len(grid)))))
+                      for time in (note.start, note.end))
+        if start < end:
+            row.append((start, end - start, note.midi))
     return row
 
 
@@ -145,8 +132,8 @@ def has_pickup(song: Song) -> bool:
     return len(lengths) > 1 and lengths[0] < lengths[1]
 
 
-def melody_bars(song: Song, unit: int = 1) -> list[str]:
-    notes = quantise(song.notes, song.beats, unit)
+def melody_bars(song: Song) -> list[str]:
+    notes = steps(song.notes, song.beats)
     # The song as one row of (start, end, midi or None for a rest).
     row = []
     at = 0
@@ -154,6 +141,9 @@ def melody_bars(song: Song, unit: int = 1) -> list[str]:
         row += [(at, start, None), (start, start + length, midi)]
         at = start + length
     row.append((at, STEPS * len(song.beats), None))
+    # Beats with an edge that no straight note has.
+    triplets = {edge // STEPS for start, end, _ in row for edge in (start, end) if edge % min(DURATIONS)}
+    borders = sorted({STEPS * beat for first in triplets for beat in (first, first + 1)})
     bars = []
     for first, after in _bars(song):
         if not any(start < STEPS * after and start + length > STEPS * first for start, length, _ in notes):
@@ -166,15 +156,22 @@ def melody_bars(song: Song, unit: int = 1) -> list[str]:
             begin, stop = max(start, STEPS * first), min(end, STEPS * after)
             if begin >= stop:
                 continue
-            if midi is None:
-                tokens += ["r" + d for d in _durations(stop - begin, begin)]
-                continue
-            name = _pitch(note_name(midi, song.flats).rstrip("-0123456789"))
-            octave = midi // 12 - 4
-            name += "'" * octave + "," * -octave
-            tokens.append(" ~ ".join(name + d for d in _durations(stop - begin, begin)))
-            if stop < end:
-                tokens.append("~")
+            name = "r"
+            if midi is not None:
+                octave = midi // 12 - 4
+                name = _pitch(note_name(midi, song.flats).rstrip("-0123456789"))
+                name += "'" * octave + "," * -octave
+            for a, b in pairwise([begin, *(x for x in borders if begin < x < stop), stop]):
+                triplet = a // STEPS in triplets
+                if triplet and a % STEPS == 0:
+                    tokens.append(r"\tuplet 3/2 {")
+                # Three triplet eighths are written as three eighths.
+                durations = _durations((b - a) * 3 // 2) if triplet else _durations(b - a, a)
+                tokens.append((" " if midi is None else " ~ ").join(name + d for d in durations))
+                if midi is not None and b < end:
+                    tokens.append("~")
+                if triplet and b % STEPS == 0:
+                    tokens.append("}")
         bars.append(" ".join(tokens))
     return bars
 
@@ -193,12 +190,12 @@ def chord_bars(song: Song) -> list[str]:
     return bars
 
 
-def to_lilypond(song: Song, unit: int = 1) -> str:
+def to_lilypond(song: Song) -> str:
     lengths = [after - first for first, after in _bars(song)]
     pickup = has_pickup(song)
     melody = []
     beats = 0
-    for i, bar in enumerate(melody_bars(song, unit)):
+    for i, bar in enumerate(melody_bars(song)):
         length = lengths[1] if pickup and i == 0 else lengths[i]
         if length != beats:
             melody.append(rf"\time {length}/4")
@@ -210,6 +207,7 @@ def to_lilypond(song: Song, unit: int = 1) -> str:
     minor = song.key.endswith("m")
     return SCRIPT % {
         "title": _quoted(song.title),
+        "meter": f'\n  meter = "Time: {song.meter}/4 (estimated)"' if song.meter else "",
         "names": NAMES,
         "chords": "\n      ".join(bar + " |" for bar in chord_bars(song)),
         "clef": '\\clef "treble_8" ' if midis and median(midis) < 60 else "",

@@ -46,7 +46,7 @@ Creates a folder `My Song/` beside the MP3 **(call)**:
 
 `chords.txt`, four bars per row:
 
-    My Song        Key: C (estimated)    Tempo: 92
+    My Song        Key: C (estimated)    Time: 4/4 (estimated)    Tempo: 92
 
     0:00
     Chords | Am9 . . .   | Cmaj7 . . . | Fmaj7 . G7 . | C . . .     |
@@ -115,7 +115,7 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
 **Technology (call):** Python 3.12, managed with `uv`, on the user's Apple Silicon Mac.
 
 1. **Chords:** `lv-chordia`, `submission` vocabulary. It includes maj7, m7, 7, 9, maj9, m9, 11, 13, sus, dim, aug and common slash chords. It has no 6th chords or m11. It is given the audio without the voice, which read better than the full mix in the accuracy check.
-2. **Beats and bars:** `beat-this`, which returns beats and downbeats in seconds. Where the model mixed two beat levels, long gaps are split so the beats are even, but never faster than 140 BPM. Two half bars in a row become one bar. Tempo is 60 / median beat gap.
+2. **Beats and bars:** `beat-this`, which returns beats and downbeats in seconds. Where the model mixed two beat levels, long gaps are split so the beats are even, but never faster than 140 BPM. The time signature, 3/4 or 4/4, is guessed for the whole song from the distances between downbeats, and beat 1 keeps one place. If the downbeats support two places half a bar apart, the one where the music starts wins. Beat 1 moves only when 16 more downbeats agree with a new place. Tempo is 60 / median beat gap.
 3. **Separation:** `demucs`, default `htdemucs` model. The instrumental is the sum of the non-vocal stems.
 4. **Vocal to MIDI (our code):**
    - GAME 1.0.3 medium (openvpi, MIT licence, ONNX) finds the notes, so a pitch repeated on a new syllable is a new note. The user rejected splitting by pitch alone, which merged those. A note edge needs a score of 0.05 in the detailed melody and 0.2 in the simple one; that a note is sung needs 0.2 in both.
@@ -131,14 +131,14 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
    - Some syllables are still missed and some notes cut in two; the user prefers extra notes to missing ones. A short real leap with an unsure pitch can be dropped, and a confident wrong one can stay.
 5. **Key:** correlate how long each note sounds in the recognised chords with major and minor key profiles. Used for the header and to choose sharps or flats (Bb rather than A#).
 6. **Layout (our code):** snap chord changes to the nearest beat. If two land on one beat, keep the one lasting longer. Translate labels such as `A:min9` to `Am9`, and slash degrees such as `C:maj/3` to `C/E`. No chord prints as `N.C.`.
+   Notes snap too, when there are bars: starts go to sixteenths, slightly preferring plainer steps, or to triplets in stretches where the notes fit those clearly better. Notes on one step share it as 32nds, so none is merged or dropped. A note reaching less than 3/16 of a beat into another chord is kept out of it; one that reaches further stays whole. Sheet music, MIDI, strip and piano sound use the snapped notes, and `song.json` also has the times as heard.
 7. **Sheet music:** LilyPond 2.26, installed with `brew install lilypond`. (The PyPI package is an old Intel-only build.)
    - Our code writes the script and LilyPond draws it.
-   - Note timings are rounded to the nearest quarter of a beat (a sixteenth note), with ties across bar lines.
-   - Each bar's time signature comes from its detected beat count. A short first bar is a pickup.
+   - Notes are printed as snapped (step 6), with ties across bar lines.
+   - The time signature is printed as an estimate. A short first bar is a pickup.
    - A bar without notes prints one slash per beat, to show where the chords change.
-   - The simple sheet rounds to eighth notes instead.
    - Low voices use the treble clef that sounds an octave down.
-   - Known limits: triplets and swing come out as the nearest sixteenths, and 6/8 songs may be written in another time signature.
+   - Known limits: swing comes out as sixteenths or triplets, triplet sixteenths as plain ones, and 6/8 songs in 3/4 or 4/4.
 8. **Player:** one HTML page. All its data is in one JSON block: the song, the recording as MP3, and the sheet music as drawings and PDF. It is 4 to 10 MB. Chords play as block chords with a bass note, the melody as single notes. It holds both versions of the melody. It never uses the network.
 
 ## When things go wrong

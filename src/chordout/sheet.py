@@ -1,7 +1,6 @@
 """Chords and sung notes laid out in bars, as text."""
 
 from bisect import bisect_right
-from collections import Counter
 from dataclasses import dataclass
 from statistics import median, median_low
 
@@ -53,25 +52,6 @@ def even_beats(beats: list[float]) -> list[float]:
             parts = 1
         out += [start + gap * i / parts for i in range(parts)]
     return [*out, beats[-1]]
-
-
-def even_bars(beats: list[float], downbeats: list[float]) -> list[float]:
-    """Downbeats, on their beats, with two neighbouring half bars merged into one."""
-    if not beats:
-        return []
-    starts = sorted({_nearest(beats, time) for time in downbeats})
-    lengths = [after - first for first, after in zip(starts, [*starts[1:], len(beats)])]
-    covered = Counter()
-    for length in lengths:
-        covered[length] += length
-    main = max(covered, key=covered.get, default=0)
-    kept = []
-    i = 0
-    while i < len(starts):
-        kept.append(beats[starts[i]])
-        halves = lengths[i : i + 2]
-        i += 2 if len(halves) == 2 and halves[0] * 2 == halves[1] * 2 == main else 1
-    return kept
 
 
 def snap_chords(chords: list[Chord], beats: list[float]) -> dict[int, str]:
@@ -140,6 +120,8 @@ def _clock(seconds: float) -> str:
 
 def render_sheet(song: Song) -> str:
     header = f"{song.title}        Key: {song.key} (estimated)"
+    if song.meter:
+        header += f"    Time: {song.meter}/4 (estimated)"
     if song.tempo is not None:
         header += f"    Tempo: {song.tempo:.0f}"
     bars = cells(song)

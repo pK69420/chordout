@@ -19,11 +19,12 @@ import numpy as np
 import soundfile
 
 from chordout import models
-from chordout.lily import EIGHTH, engrave, to_lilypond
+from chordout.lily import engrave, to_lilypond
 from chordout.melody import has_singing, phrases, transcribe, write_midi
 from chordout.names import chord_pitches, estimate_key
 from chordout.player import player_html
-from chordout.sheet import even_bars, even_beats, has_bars, render_sheet
+from chordout.rhythm import snap, steady_bars
+from chordout.sheet import even_beats, has_bars, render_sheet, snap_chords
 from chordout.song import Chord, Song
 
 SILENCE = 1e-3  # peak level, about -60 dB
@@ -93,7 +94,8 @@ def analyse(path: Path) -> tuple[Song, np.ndarray, np.ndarray, int]:
     _say("Finding beats...")
     beats, downbeats = models.find_beats(audio, sr)
     beats = even_beats(beats)
-    downbeats = even_bars(beats, downbeats)
+    start = next((chord.start for chord in chords if chord.label != "N"), 0)
+    meter, downbeats = steady_bars(beats, downbeats, start)
     tempo = float(60 / np.median(np.diff(beats))) if len(beats) > 1 else None
     _say("Estimating key...")
     key, flats = estimate_key(_chord_tones(chords))
@@ -104,7 +106,10 @@ def analyse(path: Path) -> tuple[Song, np.ndarray, np.ndarray, int]:
         spans = phrases(voice, stem_sr)
         notes, simple = transcribe(voice, stem_sr, models.track_pitch(voice, stem_sr), spans,
                                    *models.split_notes(voice, stem_sr, spans))
-    song = Song(path.stem, key, flats, tempo, beats, downbeats, chords, notes, simple)
+    song = Song(path.stem, key, flats, tempo, beats, downbeats, chords, notes, simple, meter)
+    if has_bars(song):
+        changes = list(snap_chords(chords, beats))
+        song.notes, song.simple = (snap(melody, beats, changes) for melody in (notes, simple))
     return song, vocals, instrumental, stem_sr
 
 
@@ -149,7 +154,7 @@ def save(
         soundfile.write(out / "instrumental.wav", instrumental.T, sr)
         pages = {}
         if has_bars(song):
-            scripts = {"sheet": to_lilypond(simple, EIGHTH)}
+            scripts = {"sheet": to_lilypond(simple)}
             if song.notes:
                 scripts["sheet-detailed"] = to_lilypond(song)
             pages = _engrave_all(scripts, out)

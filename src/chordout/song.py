@@ -15,6 +15,7 @@ class Note:
     start: float
     end: float
     midi: int
+    heard: tuple[float, float] | None = None  # start and end as sung, once start and end are snapped
 
 
 @dataclass
@@ -28,3 +29,4 @@ class Song:
     chords: list[Chord]
     notes: list[Note]  # the detailed melody
     simple: list[Note] = field(default_factory=list)  # the simple melody
+    meter: int | None = None  # beats per bar, once bars are found

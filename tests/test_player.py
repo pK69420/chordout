@@ -31,6 +31,19 @@ def test_events_use_beat_times():
     assert [e for e in events if e["part"] == "melody"] == [{"start": .5, "end": 1, "midi": 64, "name": "E4", "part": "melody"}]
 
 
+def test_the_heard_times_stay_out_of_the_page():
+    song = small()
+    song.notes = [Note(.5, 1, 64, (.52, .97))]
+    assert player_data(song)["events"][-1] == {"start": .5, "end": 1, "midi": 64, "name": "E4", "part": "melody"}
+
+
+def test_time_signature_is_shown_as_an_estimate():
+    song = small()
+    assert "Time:" not in player_html(song)
+    song.meter = 4
+    assert "<span>Time: 4/4 (estimated)</span>" in player_html(song)
+
+
 def test_no_chord_is_silent_and_a_held_chord_is_one_event():
     song = small()
     song.chords = [Chord(1, 2, "C:maj"), Chord(2, 3, "C:maj"), Chord(3, 4, "N")]

@@ -31,7 +31,7 @@ This creates a folder `My Song/` beside the MP3 and opens its `player.html` in y
 | `sheet.pdf` | sheet music: the simple melody on a staff, with chord names above. A bar without singing has one slash per beat |
 | `sheet-detailed.pdf` | the same with the detailed melody |
 | `sheet.ly`, `sheet-detailed.ly` | the LilyPond scripts behind them. Correct one by hand, then run `lilypond` on it |
-| `song.json` | the same results as data, with times in seconds: `notes` is the detailed melody, `simple_notes` the simple one |
+| `song.json` | the same results as data, with times in seconds: `notes` is the detailed melody, `simple_notes` the simple one. `start` and `end` of a note are on the beat grid, `heard` has its times as sung |
 | `melody.mid` | the simple melody as piano notes |
 | `melody-detailed.mid` | the detailed melody as piano notes |
 | `vocals.wav` | the voice alone |
@@ -40,9 +40,14 @@ This creates a folder `My Song/` beside the MP3 and opens its `player.html` in y
 Both melodies follow the sung syllables, so a pitch repeated on a new syllable is a new note. The **detailed**
 one also has quick slides and ornaments as notes of their own. The **simple** one is easier to follow: it
 starts a new note only where the model is surer of one. Both leave out short, far leaps where the pitch was
-unsure. On the page only, `sheet.pdf` also rounds notes to
-eighth notes, while `sheet-detailed.pdf` keeps sixteenths. `melody.mid`, the Voice line and
-`simple_notes` keep the real timing.
+unsure.
+
+The time signature is guessed for the whole song, 3/4 or 4/4, and shown as an estimate. Each note is moved to
+the nearest sixteenth, or to a triplet where a stretch of the song is sung in triplets. If two notes land on the
+same step, they share it as 32nds; none is dropped or merged. A note also stays with its chord: one that spills
+a little into the next chord is cut there, and one that starts slightly early starts with the chord. A note that
+really carries on through the change stays whole. The sheets, the MIDI files, the strip and the piano sound all
+use these notes. If no bars are found, notes keep the times as sung.
 
 ### The player
 
@@ -76,9 +81,11 @@ If the folder already exists, chordout stops and leaves it alone.
 
 - Chords, bars and key are estimates. Check them by ear.
 - Chords are read from the audio without the voice, and the key is worked out from those chords.
-- Uneven beats and half bars are evened out, but beats are never split faster than 140 BPM. Bars
-  can still come out uneven, and the tempo wrong (for example half or double), when the beat is
-  hard to hear.
+- Uneven beats are evened out, but never split faster than 140 BPM. The tempo can still be wrong
+  (for example half or double) when the beat is hard to hear.
+- The time signature is 3/4 or 4/4 for the whole song, so 6/8 comes out as one of them. Beat 1 keeps its place
+  unless many later bars agree on another. An extra half bar can therefore leave the bars after it
+  half a bar off.
 - There are no 6th or m11 chords.
 - The key is one key for the whole song.
 - Silent files are refused.
@@ -89,10 +96,9 @@ If the folder already exists, chordout stops and leaves it alone.
 - The melody is one line. Harmonies and backing vocals can confuse it.
 - Notes follow the singer's own tuning, so a singer far off pitch can come out a semitone too high or low.
   Rap and speech have no tuning to follow, so their notes are only roughly right.
-- The detailed sheet rounds notes to the nearest sixteenth, and closes gaps of one sixteenth between
-  notes. The simple sheet rounds to the nearest eighth and keeps every eighth rest. Triplets and swing come out as sixteenths or eighths, and 6/8 songs may get another time signature. If two
-  notes round to the same start, only the longer is printed, so the simple sheet can leave out
-  quick notes that `melody.mid` plays.
+- Notes are usually moved by less than 50 ms, so small pushes and delays in the singing are lost; `heard` in
+  `song.json` and the recording have them. A gap of a sixteenth or less between notes is closed. Swing comes out
+  as sixteenths or triplets, and triplet sixteenths as plain ones.
 - Very long titles are shrunk to fit on one line of the sheet music.
 - Sung notes start and stop loosely, so the staff has many short notes and rests. It is a draft to
   tidy, not a finished score.

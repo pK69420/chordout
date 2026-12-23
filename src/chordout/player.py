@@ -29,8 +29,11 @@ def player_data(song: Song) -> dict:
         {"start": chord.start, "end": chord.end, "midi": midi, "part": "chords"}
         for chord in held for midi in chord_pitches(chord.label)
     ]
-    events += [asdict(note) | {"name": note_name(note.midi, song.flats), "part": "melody"}
-               for note in song.notes]
+    events += [
+        {"start": note.start, "end": note.end, "midi": note.midi,
+         "name": note_name(note.midi, song.flats), "part": "melody"}
+        for note in song.notes
+    ]
     return {"title": song.title, "key": song.key, "tempo": song.tempo,
             "cells": [asdict(cell) for cell in cells(song)],
             "chords": [{"start": chord.start, "end": chord.end,
@@ -69,6 +72,7 @@ def player_html(
     values = {
         "title": escape(song.title),
         "key": escape(song.key),
+        "meter": f"<span>Time: {song.meter}/4 (estimated)</span>" if song.meter else "",
         "tempo": "" if song.tempo is None else f"<span>Tempo: {song.tempo:.0f}</span>",
         "data": data.replace("<", r"\u003c"),
     }

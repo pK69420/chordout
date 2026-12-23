@@ -5,9 +5,9 @@ import shutil
 
 import pytest
 
-from chordout.lily import (chord_bars, chord_token, engrave, melody_bars, quantise,
-                           to_lilypond)
+from chordout.lily import (chord_bars, chord_token, engrave, melody_bars, steps, to_lilypond)
 from chordout.names import FLATS, INTERVALS, SHARPS, chord_name
+from chordout.rhythm import snap
 from chordout.song import Chord, Note, Song
 
 needs_lilypond = pytest.mark.skipif(not shutil.which("lilypond"), reason="LilyPond not installed")
@@ -19,30 +19,13 @@ def song(**changes):
         [Chord(0, 4, "A:min9"), Chord(4, 6, "F:maj7"), Chord(6, 8, "G:7")], [Note(3, 5, 60)])
     return dataclasses.replace(base, **changes)
 
-def test_quantise():
-    assert quantise([Note(0, 1, 64), Note(1.02, 1.49, 65)], BEATS) == [(0, 4, 64), (4, 2, 65)]
-
-def test_quantise_overlap_is_trimmed():
-    assert quantise([Note(0, 1.3, 64), Note(1, 2, 65)], BEATS) == [(0, 4, 64), (4, 4, 65)]
-
-def test_quantise_keeps_very_short_notes():
-    assert quantise([Note(1, 1.05, 64)], BEATS) == [(4, 1, 64)]
-
-def test_quantise_keeps_the_longer_of_two_notes_that_start_together():
-    assert quantise([Note(1, 1.1, 64), Note(1.1, 2, 65)], BEATS) == [(4, 4, 65)]
-    assert quantise([Note(1, 1.12, 64), Note(1.12, 1.2, 65)], BEATS) == [(4, 1, 64)]
-
-def test_quantise_closes_only_gaps_of_a_sixteenth():
-    notes = [Note(0, .75, 64), Note(1, 1.5, 65), Note(2, 3, 67)]
-    assert quantise(notes, BEATS) == [(0, 4, 64), (4, 2, 65), (8, 4, 67)]
-
-def test_quantise_follows_uneven_beats():
-    assert quantise([Note(2, 3, 64)], [0.0, 1.0, 3.0]) == [(6, 2, 64)]
-
-def test_quantise_clips_to_the_song():
+def test_steps_are_clipped_to_the_song():
     beats = [1.0, 2.0, 3.0]          # the last beat ends at 4
     notes = [Note(0, .5, 60), Note(.5, 1.5, 62), Note(3.5, 9, 64), Note(9, 10, 65)]
-    assert quantise(notes, beats) == [(0, 2, 62), (10, 2, 64)]
+    assert steps(notes, beats) == [(0, 12, 62), (60, 12, 64)]
+
+def test_steps_follow_uneven_beats():
+    assert steps([Note(2, 3, 64)], [0.0, 1.0, 3.0]) == [(36, 12, 64)]
 
 @pytest.mark.parametrize("label, flats, expected", [
     ("C:maj", False, "c4"), ("A:min9", False, "a4:m9"), ("C:maj7", False, "c4:maj7"),
@@ -54,27 +37,15 @@ def test_quantise_clips_to_the_song():
 def test_chord_token(label, flats, expected):
     assert chord_token(label, "4", flats) == expected
 
-def test_quantise_to_eighths():
-    notes = [Note(0, .75, 64), Note(1, 1.05, 65), Note(2.25, 3.25, 67), Note(3.5, 4, 69)]
-    # an eighth at least, on eighths only, and a gap of one eighth stays a rest
-    assert quantise(notes, BEATS, 2) == [(0, 4, 64), (4, 2, 65), (8, 4, 67), (14, 2, 69)]
-    assert quantise([Note(0, .5, 64), Note(.75, 1, 65)], BEATS, 2) == [(0, 2, 64), (4, 2, 65)]
-
-def test_quantise_keeps_the_longer_of_two_notes_on_one_eighth():
-    assert quantise([Note(1, 1.05, 64), Note(1.2, 2, 65)], BEATS, 2) == [(4, 4, 65)]
-
-def test_eighth_bars_are_exactly_full():
+def test_bars_are_exactly_full():
     beats = [float(i) for i in range(14)]
     # pickup of two beats, then bars of four, three and five
-    odd = song(beats=beats, downbeats=[2.0, 6.0, 9.0],
-               notes=[Note(i * .65, i * .65 + .3 + i % 3 * .3, 60 + i % 5) for i in range(21)])
-    bars = melody_bars(odd, 2)
-    sizes = {"1": 16, "2.": 12, "2": 8, "4.": 6, "4": 4, "8": 2}       # no sixteenths
-    lengths = [sum(sizes[d] for d in re.findall(r"(?:r|[a-g][sf]?[',]*)(\d+\.?)", bar)) for bar in bars]
-    assert lengths == [8, 16, 12, 20]
-    assert "16" not in " ".join(bars) and "8." not in " ".join(bars)
-    assert "16" in " ".join(melody_bars(odd))
-    assert to_lilypond(odd, 2) != to_lilypond(odd)
+    notes = [Note(i * .65, i * .65 + .3 + i % 3 * .3, 60 + i % 5) for i in range(21)]
+    odd = song(beats=beats, downbeats=[2.0, 6.0, 9.0], notes=snap(notes, beats, [0]))
+    sizes = {"1": 96, "2.": 72, "2": 48, "4.": 36, "4": 24, "8.": 18, "8": 12, "16.": 9, "16": 6, "32": 3}
+    lengths = [sum(sizes[d] for d in re.findall(r"(?:r|[a-g][sf]?[',]*)(\d+\.?)", bar))
+               for bar in melody_bars(odd)]
+    assert lengths == [48, 96, 72, 120]
 
 def test_note_is_tied_over_the_bar_line():
     assert melody_bars(song()) == ["r2. c'4 ~", "c'4 r2."]
@@ -94,6 +65,7 @@ def test_bar_without_notes_has_a_slash_for_each_beat():
     (.5, 1.5, "r8 c'8 ~ c'4 r2"),
     (.75, 3.25, "r8. c'16 ~ c'2."),
     (1, 1.5, "r4 c'4. r8 r4"),
+    (.125, 1.125, "r32 c'32 ~ c'8. ~ c'16 r8. r2"),
 ])
 def test_off_beat_pieces_stop_at_the_next_beat(start, length, expected):
     assert melody_bars(song(notes=[Note(start, start + length, 60)]))[0] == expected
@@ -112,6 +84,8 @@ def test_script():
     ly = to_lilypond(song())
     assert r'title = "He said \"hi\""' in ly
     assert r"\key c \major" in ly and r"\time 4/4" in ly
+    assert "estimated" not in ly
+    assert '"Time: 4/4 (estimated)"' in to_lilypond(song(meter=4))
 
 def test_waltz_with_pickup():
     ly = to_lilypond(song(beats=BEATS[:7], downbeats=[1.0, 4.0], chords=[Chord(0, 7, "C:maj")], notes=[]))
@@ -153,10 +127,14 @@ def test_printed_chord_names_match_the_text_sheet(tmp_path):
 
 @needs_lilypond
 def test_lilypond_accepts_every_key_and_an_odd_song(tmp_path):
+    beats = [float(i) for i in range(17)]
+    notes = [Note(i * .9, i * .9 + .7, 30 + 3 * i) for i in range(15)]
+    thirds = [Note(13 + i / 3, 13 + (i + 1) / 3, 60) for i in range(12)]
     odd = to_lilypond(song(
-        title=r'เพลง "\{ %#$', beats=[float(i) for i in range(17)], downbeats=[1., 5., 6., 8., 11., 16.],
+        title=r'เพลง "\{ %#$', beats=beats, downbeats=[1., 5., 6., 8., 11., 16.], meter=4,
         chords=[Chord(i, i + 1, f"{root}:min/b3") for i, root in enumerate(SHARPS)],
-        notes=[Note(i * .9, i * .9 + .7, 30 + 3 * i) for i in range(20)]))
+        notes=snap(notes + thirds, beats, [0])))
+    assert "tuplet" in odd
     keys = [to_lilypond(song(beats=BEATS[:1], downbeats=[0.0], key=name + minor, flats=names is FLATS))
             for names in (SHARPS, FLATS) for name in names for minor in ("", "m")]
     # One run for all of them.
