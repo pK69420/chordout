@@ -9,6 +9,10 @@ from chordout.names import chord_name, note_name
 from chordout.song import Chord, Song
 
 
+# Beats are never split faster than this: above it, the short gaps are more likely not the beat.
+FASTEST_SPLIT_BPM = 140
+
+
 @dataclass
 class Cell:
     start: float
@@ -38,7 +42,7 @@ def even_beats(beats: list[float]) -> list[float]:
         return sum(abs(gap / length - 1) <= 0.2 for gap in gaps) >= 0.05 * len(gaps)
 
     for short in (typical / 2, typical):
-        if common(short) and common(2 * short):
+        if short >= 60 / FASTEST_SPLIT_BPM and common(short) and common(2 * short):
             break
     else:
         return beats

@@ -34,8 +34,9 @@ If the folder already exists, chordout stops and leaves it alone.
 
 - Chords, bars and key are estimates. Check them by ear.
 - Chords are read from the audio without the voice, and the key is worked out from those chords.
-- Uneven beats and half bars are evened out. Bars can still come out uneven, and the tempo wrong
-  (for example half or double), when the beat is hard to hear.
+- Uneven beats and half bars are evened out, but beats are never split faster than 140 BPM. Bars
+  can still come out uneven, and the tempo wrong (for example half or double), when the beat is
+  hard to hear.
 - There are no 6th or m11 chords.
 - The key is one key for the whole song.
 - Silent files are refused.

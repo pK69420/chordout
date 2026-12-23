@@ -125,3 +125,15 @@ def test_other_bars_are_left_alone(lengths, pickup):
 
 def test_kept_downbeats_are_beats():
     assert even_bars([0., 1., 2., 3.], [0.02, 1.97]) == [0.0, 2.0]
+
+@pytest.mark.parametrize("gaps", [
+    [.6] * 180 + [.3] * 20,      # a few quick beats in a song at 100 BPM
+    [.8] * 20 + [.4] * 20,       # a change from 75 to 150 BPM
+])
+def test_beats_are_not_split_into_an_unrealistic_tempo(gaps):
+    beats = seconds(*gaps)
+    assert even_beats(beats) == beats
+
+def test_half_speed_stretches_are_evened():
+    got = even_beats(seconds(*[1.3] * 10, *[.65] * 10))
+    assert got == pytest.approx(seconds(*[.65] * 30))
