@@ -183,7 +183,7 @@ If the folder already exists, chordout stops and leaves it alone.
 - Blue notes and other pitches meant to lie between two semitones are written as the one in the key or chord. A note
   outside both that is under 0.08 s, slid through, sung a little off or sung with vibrato wider than about 0.6
   semitone to each side is lost the same way.
-- Vibrato wider than about 0.6 semitone to each side can put a note under 0.35 s in the key one step too high.
+- Vibrato wider than about 0.6 semitone to each side can put a note under 0.4 s in the key one step too high.
 - A voice that starts above a note and falls into it can be written a note too high.
 - Small differences between verses can be evened out: where a repeated phrase has a note a semitone higher or lower
   on purpose, it can be written like the other repeats. A mistake that most repeats share can spread to the others.
