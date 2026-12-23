@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pretty_midi
 import pytest
 import soundfile
 
@@ -22,7 +23,23 @@ def stems(seed=0):   # vocals and instrumental, one second of stereo noise each
 @pytest.fixture(autouse=True)
 def lilypond(monkeypatch):      # present, but never run
     monkeypatch.setattr(cli.shutil, "which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr(cli, "engrave", lambda ly, folder: ["<svg/>"])
+    monkeypatch.setattr(cli, "engrave", fake_engrave)
+
+
+def fake_engrave(ly, folder, name="sheet"):
+    (folder / f"{name}.ly").write_text(ly, encoding="utf-8")
+    (folder / f"{name}.pdf").write_bytes(b"%PDF")
+    return ["<svg/>"]
+
+
+# A scoop up to middle C: two notes as sung, one when simplified.
+SCOOP = [Note(0.0, 0.1, 59), Note(0.1, 0.5, 60)]
+
+
+@pytest.fixture
+def mp3_with_scoop(mp3, monkeypatch):
+    monkeypatch.setattr(cli, "analyse", lambda p: (small_song(p.stem, SCOOP), *stems(), 44100))
+    return mp3
 
 
 @pytest.fixture
@@ -73,7 +90,24 @@ def test_writes_folder_named_after_song(mp3):
 def test_all_files_written(mp3):
     main([str(mp3)])
     assert {p.name for p in (mp3.parent / "เพลง v1.2").iterdir()} == {
-        "chords.txt", "song.json", "melody.mid", "vocals.wav", "instrumental.wav"}
+        "chords.txt", "song.json", "melody.mid", "melody-detailed.mid",
+        "sheet.ly", "sheet.pdf", "sheet-detailed.ly", "sheet-detailed.pdf",
+        "vocals.wav", "instrumental.wav"}
+
+
+def test_simple_and_detailed_melody_in_their_files(mp3_with_scoop):
+    main([str(mp3_with_scoop)])
+    folder = mp3_with_scoop.parent / "เพลง v1.2"
+    data = json.loads((folder / "song.json").read_text(encoding="utf-8"))
+    assert [n["midi"] for n in data["notes"]] == [59, 60]
+    assert data["simple_notes"] == [{"start": 0.0, "end": 0.5, "midi": 60}]
+    voice = (folder / "chords.txt").read_text(encoding="utf-8").partition("Voice")[2]
+    assert "C4" in voice and "B3" not in voice
+    for name, pitches in (("melody", [60]), ("melody-detailed", [59, 60])):
+        midi = pretty_midi.PrettyMIDI(str(folder / f"{name}.mid"))
+        assert [n.pitch for n in midi.instruments[0].notes] == pitches
+    assert "b16" not in (folder / "sheet.ly").read_text(encoding="utf-8")
+    assert "b16" in (folder / "sheet-detailed.ly").read_text(encoding="utf-8")
 
 
 def test_separated_audio_is_stereo_and_not_swapped(mp3):
@@ -86,7 +120,8 @@ def test_separated_audio_is_stereo_and_not_swapped(mp3):
 
 def test_no_singing_skips_midi_and_says_so(mp3_without_notes, capsys):
     main([str(mp3_without_notes)])
-    assert not (mp3_without_notes.parent / "เพลง v1.2" / "melody.mid").exists()
+    assert {p.name for p in (mp3_without_notes.parent / "เพลง v1.2").iterdir()} == {
+        "chords.txt", "song.json", "sheet.ly", "sheet.pdf", "vocals.wav", "instrumental.wav"}
     assert "No singing found" in capsys.readouterr().out
 
 
@@ -146,7 +181,7 @@ def test_models_finding_nothing_still_writes(tmp_path, no_models):
     assert "No bars found" in (tmp_path / "tone" / "chords.txt").read_text(encoding="utf-8")
     song = json.loads((tmp_path / "tone" / "song.json").read_text(encoding="utf-8"))
     assert song["tempo"] is None
-    assert song["chords"] == song["beats"] == song["notes"] == []
+    assert song["chords"] == song["beats"] == song["notes"] == song["simple_notes"] == []
 
 
 def test_analyse_gives_models_mono_audio_and_takes_tempo_from_beats(tmp_path, no_models, monkeypatch):
@@ -247,24 +282,31 @@ def test_other_problems_are_reported_before_missing_lilypond(mp3, monkeypatch, c
 
 
 def test_no_bars_skips_sheet_music(mp3_without_bars, monkeypatch, capsys):
-    monkeypatch.setattr(cli, "engrave", lambda ly, folder: pytest.fail("should not run"))
+    monkeypatch.setattr(cli, "engrave", lambda *args: pytest.fail("should not run"))
     assert main([str(mp3_without_bars)]) == 0
     assert "No bars found" in capsys.readouterr().out
 
 
-def test_lilypond_failure_keeps_the_rest(mp3, monkeypatch, capsys):
-    def fail(ly, folder):
-        (folder / "sheet.ly").write_text(ly)
+@pytest.mark.parametrize("broken", ["sheet", "sheet-detailed"])
+def test_lilypond_failure_on_one_version_keeps_the_rest(mp3, monkeypatch, capsys, broken):
+    def draw(ly, folder, name="sheet"):
+        if name != broken:
+            return fake_engrave(ly, folder, name)
+        (folder / f"{name}.ly").write_text(ly, encoding="utf-8")
         raise RuntimeError("bad")
-    monkeypatch.setattr(cli, "engrave", fail)
+    monkeypatch.setattr(cli, "engrave", draw)
     assert main([str(mp3)]) == 0
     names = {p.name for p in (mp3.parent / "เพลง v1.2").iterdir()}
-    assert {"chords.txt", "sheet.ly"} <= names and "sheet.pdf" not in names
-    assert "sheet music" in capsys.readouterr().err
+    pdfs = {"sheet.pdf", "sheet-detailed.pdf"}
+    assert {"chords.txt", "sheet.ly", "sheet-detailed.ly", "melody.mid"} <= names
+    assert names & pdfs == pdfs - {f"{broken}.pdf"}
+    err = capsys.readouterr().err
+    assert "sheet music" in err and f"{broken}.pdf" in err
+    assert len(err.splitlines()) == 1
 
 
 def test_full_disk_while_drawing_still_stops(mp3, monkeypatch):
-    def fail(ly, folder):
+    def fail(ly, folder, name="sheet"):
         raise OSError("disk full")
     monkeypatch.setattr(cli, "engrave", fail)
     with pytest.raises(OSError):

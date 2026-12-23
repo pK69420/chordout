@@ -1,6 +1,8 @@
 """Sung pitch to notes, and notes to MIDI."""
 
+from dataclasses import dataclass
 from pathlib import Path
+from statistics import median
 
 import librosa
 import numpy as np
@@ -13,6 +15,13 @@ SHORTEST = 0.1
 HOLD = 0.75  # semitones; over half, so a pitch between two keys doesn't flip between them
 PITCH_SR = 22050
 FAINT = 0.01  # 40 dB below the loudest second; leakage where nobody sings is fainter still
+# For the simple melody: what counts as a stray leap, and as a slide or ornament.
+STRAY = 0.35
+STRAY_SEMITONES = 9
+ORNAMENT = 0.18
+ORNAMENT_GAP = 0.06
+ORNAMENT_SEMITONES = 2
+REPEAT_GAP = 0.08
 
 
 def _loudest_second(audio: np.ndarray, sr: int) -> float:
@@ -69,6 +78,75 @@ def transcribe(vocals: np.ndarray, sr: int) -> list[Note]:
     level = librosa.feature.rms(y=y)[0]  # same frames as pyin by default
     f0[level < FAINT * _loudest_second(y, PITCH_SR)] = np.nan
     return frames_to_notes(f0, librosa.times_like(f0, sr=PITCH_SR))
+
+
+@dataclass
+class _Part:
+    """A note being simplified."""
+
+    start: float
+    end: float
+    midi: int
+    # Whether a fold or drop made the boundary with the note before, or after.
+    joins_before: bool = False
+    joins_after: bool = False
+
+
+def _without_strays(notes: list[Note]) -> list[_Part]:
+    """Drop short notes far from the notes around them."""
+    parts: list[_Part] = []
+    dropped = False
+    for i, note in enumerate(notes):
+        around = notes[max(0, i - 4) : i] + notes[i + 1 : i + 5]
+        near = [n.midi for n in around if abs(n.start - note.start) <= 3]
+        if note.end - note.start < STRAY and near and abs(note.midi - median(near)) >= STRAY_SEMITONES:
+            dropped = True
+            if parts:
+                parts[-1].joins_after = True
+            continue
+        parts.append(_Part(note.start, note.end, note.midi, joins_before=dropped))
+        dropped = False
+    return parts
+
+
+def _fold_one(parts: list[_Part]) -> bool:
+    """Fold the shortest slide or ornament into the note it leads to, or else the one before."""
+    for i in sorted(range(len(parts)), key=lambda i: parts[i].end - parts[i].start):
+        short = parts[i]
+        if short.end - short.start >= ORNAMENT:
+            break
+        after = parts[i + 1] if i + 1 < len(parts) else None
+        before = parts[i - 1] if i else None
+        if (after and after.start - short.end <= ORNAMENT_GAP
+                and abs(after.midi - short.midi) <= ORNAMENT_SEMITONES):
+            after.start = short.start
+            after.joins_before = True
+        elif (before and short.start - before.end <= ORNAMENT_GAP
+                and abs(before.midi - short.midi) <= ORNAMENT_SEMITONES):
+            before.end = short.end
+            before.joins_after = True
+        else:
+            continue
+        del parts[i]
+        return True
+    return False
+
+
+def simplify(notes: list[Note]) -> list[Note]:
+    """The tune without stray leaps, slides and ornaments. Notes must not overlap."""
+    parts = _without_strays(sorted(notes, key=lambda n: n.start))
+    while _fold_one(parts):
+        pass
+    joined: list[_Part] = []
+    for part in parts:
+        last = joined[-1] if joined else None
+        # Only where folding made the repeat: notes really sung again stay apart.
+        if (last and last.midi == part.midi and part.start - last.end <= REPEAT_GAP
+                and (last.joins_after or part.joins_before)):
+            last.end, last.joins_after = part.end, part.joins_after
+        else:
+            joined.append(part)
+    return [Note(p.start, p.end, p.midi) for p in joined]
 
 
 def write_midi(notes: list[Note], tempo: float | None, path: Path) -> None:

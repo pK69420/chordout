@@ -22,17 +22,23 @@ This creates a folder `My Song/` beside the MP3:
 
 | File | Contents |
 |---|---|
-| `chords.txt` | the chord sheet: four bars per row, a dot for each beat on which the chord continues, with the sung notes below |
-| `sheet.pdf` | sheet music: the sung melody on a staff, with chord names above. A bar without singing has one slash per beat |
-| `sheet.ly` | the LilyPond script behind it. Correct it by hand, then run `lilypond sheet.ly` |
-| `song.json` | the same results as data, with times in seconds |
-| `melody.mid` | the sung melody as piano notes |
+| `chords.txt` | the chord sheet: four bars per row, a dot for each beat on which the chord continues, with the sung notes (simple melody) below |
+| `sheet.pdf` | sheet music: the simple melody on a staff, with chord names above. A bar without singing has one slash per beat |
+| `sheet-detailed.pdf` | the same with the detailed melody |
+| `sheet.ly`, `sheet-detailed.ly` | the LilyPond scripts behind them. Correct one by hand, then run `lilypond` on it |
+| `song.json` | the same results as data, with times in seconds: `notes` is the detailed melody, `simple_notes` the simple one |
+| `melody.mid` | the simple melody as piano notes |
+| `melody-detailed.mid` | the detailed melody as piano notes |
 | `vocals.wav` | the voice alone |
 | `instrumental.wav` | everything except the voice |
 
-If nobody sings, there is no Voice line and no `melody.mid`. The staff then has slashes only.
+The **detailed** melody is every note chordout heard. The **simple** one is easier to read: it
+leaves out short stray leaps, folds quick slides and ornaments into the note beside them, and joins
+a note that this split in two.
+
+If nobody sings, there is no Voice line, no MIDI file and only one sheet. The staff then has slashes only.
 If no bars are found, there is no sheet music.
-If LilyPond fails, you get a warning and every file except `sheet.pdf`.
+If LilyPond fails, you get a warning naming the missing PDF, and every other file.
 
 If the folder already exists, chordout stops and leaves it alone.
 
@@ -46,7 +52,8 @@ If the folder already exists, chordout stops and leaves it alone.
 - There are no 6th or m11 chords.
 - The key is one key for the whole song.
 - Silent files are refused.
-- The melody is an estimate too. Slides and ornaments can add short extra notes.
+- The melody is an estimate too. Slides and ornaments can add short extra notes to the detailed
+  version. The simple version can lose a quick note that was really meant.
 - Repeated notes on one pitch with no gap between them become one long note.
 - The melody is one line. Harmonies and backing vocals can confuse it.
 - Notes follow the singer's own tuning, so a singer far off pitch can come out a semitone too high or low.

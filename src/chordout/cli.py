@@ -7,8 +7,9 @@ import shutil
 import sys
 import tempfile
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import librosa
@@ -17,7 +18,7 @@ import soundfile
 
 from chordout import models
 from chordout.lily import engrave, to_lilypond
-from chordout.melody import has_singing, transcribe, write_midi
+from chordout.melody import has_singing, simplify, transcribe, write_midi
 from chordout.names import chord_pitches, estimate_key
 from chordout.sheet import even_bars, even_beats, has_bars, render_sheet
 from chordout.song import Chord, Song
@@ -101,6 +102,23 @@ def analyse(path: Path) -> tuple[Song, np.ndarray, np.ndarray, int]:
     return song, vocals, instrumental, stem_sr
 
 
+def _engrave_all(versions: dict[str, Song], folder: Path) -> dict[str, list[str]]:
+    """Sheet music for each version at once, and the SVG pages of those LilyPond could draw."""
+    pages = {}
+    with ThreadPoolExecutor() as pool:
+        jobs = {
+            name: pool.submit(engrave, to_lilypond(song), folder, name)
+            for name, song in versions.items()
+        }
+        for name, job in jobs.items():
+            try:
+                pages[name] = job.result()
+            except RuntimeError as error:
+                print(f"chordout: no sheet music {name}.pdf, LilyPond failed: {error}",
+                      file=sys.stderr)
+    return pages
+
+
 def save(
     song: Song, vocals: np.ndarray, instrumental: np.ndarray, sr: int, folder: Path
 ) -> None:
@@ -108,18 +126,18 @@ def save(
     with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".chordout-") as temporary:
         out = Path(temporary) / "out"
         out.mkdir()
-        (out / "chords.txt").write_text(render_sheet(song), encoding="utf-8")
-        data = json.dumps(asdict(song), ensure_ascii=False, indent=1, allow_nan=False)
+        simple = replace(song, notes=simplify(song.notes))
+        (out / "chords.txt").write_text(render_sheet(simple), encoding="utf-8")
+        both = asdict(song) | {"simple_notes": [asdict(note) for note in simple.notes]}
+        data = json.dumps(both, ensure_ascii=False, indent=1, allow_nan=False)
         (out / "song.json").write_text(data + "\n", encoding="utf-8")
         if song.notes:
-            write_midi(song.notes, song.tempo, out / "melody.mid")
+            write_midi(simple.notes, song.tempo, out / "melody.mid")
+            write_midi(song.notes, song.tempo, out / "melody-detailed.mid")
         soundfile.write(out / "vocals.wav", vocals.T, sr)
         soundfile.write(out / "instrumental.wav", instrumental.T, sr)
         if has_bars(song):
-            try:
-                engrave(to_lilypond(song), out)
-            except RuntimeError as error:
-                print(f"chordout: no sheet music PDF, LilyPond failed: {error}", file=sys.stderr)
+            _engrave_all({"sheet": simple} | ({"sheet-detailed": song} if song.notes else {}), out)
         out.rename(folder)
 
 

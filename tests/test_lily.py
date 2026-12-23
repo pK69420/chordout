@@ -141,6 +141,12 @@ def test_lilypond_accepts_every_key_and_an_odd_song(tmp_path):
     engrave("\n".join([odd, *(key[key.index(r"\score"):] for key in keys)]), tmp_path)
 
 @needs_lilypond
+def test_second_sheet_has_its_own_name(tmp_path):
+    pages = engrave(to_lilypond(song()), tmp_path, "sheet-detailed")
+    assert "<svg" in pages[0]
+    assert {p.name for p in tmp_path.iterdir()} == {"sheet-detailed.ly", "sheet-detailed.pdf"}
+
+@needs_lilypond
 def test_pages_come_back_in_order(tmp_path):
     pages = engrave(r'\version "2.26.0" \pointAndClickOff ' + r"\pageBreak ".join(
         rf'\markup "page{i}." ' for i in range(1, 12)), tmp_path)

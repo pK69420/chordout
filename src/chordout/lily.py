@@ -208,10 +208,10 @@ def to_lilypond(song: Song) -> str:
     }
 
 
-def _run(form: str, folder: str) -> None:
+def _run(form: str, folder: str, name: str) -> None:
     try:
         done = subprocess.run(
-            ["lilypond", "-dno-point-and-click", "--loglevel=WARN", f"--{form}", "sheet.ly"],
+            ["lilypond", "-dno-point-and-click", "--loglevel=WARN", f"--{form}", f"{name}.ly"],
             cwd=folder,
             # LilyPond translates its warnings, and we look for one below.
             env={**os.environ, "LANGUAGE": "en"},
@@ -226,15 +226,15 @@ def _run(form: str, folder: str) -> None:
         raise RuntimeError(f"it wrote no {form.upper()}")
 
 
-def engrave(ly: str, folder: Path) -> list[str]:
-    """Write `sheet.ly` and `sheet.pdf`, and return the pages as SVG."""
-    (folder / "sheet.ly").write_text(ly, encoding="utf-8")
+def engrave(ly: str, folder: Path, name: str = "sheet") -> list[str]:
+    """Write `name.ly` and `name.pdf`, and return the pages as SVG."""
+    (folder / f"{name}.ly").write_text(ly, encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="chordout-") as temporary:
-        drawn = Path(temporary) / "sheet.ly"
+        drawn = Path(temporary) / f"{name}.ly"
         drawn.write_text(ly, encoding="utf-8")
         with ThreadPoolExecutor() as pool:
-            list(pool.map(_run, ("pdf", "svg"), [temporary] * 2))
-        (folder / "sheet.pdf").write_bytes(drawn.with_suffix(".pdf").read_bytes())
+            list(pool.map(_run, ("pdf", "svg"), [temporary] * 2, [name] * 2))
+        (folder / f"{name}.pdf").write_bytes(drawn.with_suffix(".pdf").read_bytes())
         # By length first, so that page 10 comes after page 9.
         pages = sorted(drawn.parent.glob("*.svg"), key=lambda page: (len(page.name), page.name))
         return [page.read_text(encoding="utf-8") for page in pages]

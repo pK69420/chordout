@@ -1,9 +1,11 @@
+import copy
+
 import librosa
 import numpy as np
 import pretty_midi
 import pytest
 
-from chordout.melody import frames_to_notes, has_singing, transcribe, write_midi
+from chordout.melody import frames_to_notes, has_singing, simplify, transcribe, write_midi
 from chordout.song import Note
 
 STEP = 0.01
@@ -131,3 +133,52 @@ def test_midi_round_trip(tmp_path):
 def test_midi_tempo_defaults_to_120(tmp_path):
     write_midi([Note(.5, 1, 60)], None, tmp_path / "m.mid")
     assert pretty_midi.PrettyMIDI(str(tmp_path / "m.mid")).get_tempo_changes()[1][0] == 120
+
+
+def line(*parts):   # (start, end, midi)
+    return [Note(*part) for part in parts]
+
+
+@pytest.mark.parametrize("sung, simple", [
+    # a scoop into a note
+    ([(0, .1, 59), (.1, .6, 60)], [(0, .6, 60)]),
+    # a flick at the end of a phrase goes into the note before it
+    ([(0, .5, 60), (.5, .6, 62), (2, 2.5, 67)], [(0, .6, 60), (2, 2.5, 67)]),
+    # one slide in two steps
+    ([(0, .1, 58), (.1, .17, 59), (.17, 1, 60)], [(0, 1, 60)]),
+    # the two halves of a note around a wobble are joined
+    ([(0, .5, 60), (.5, .6, 61), (.6, 1, 60)], [(0, 1, 60)]),
+])
+def test_simplify_folds_slides_and_ornaments(sung, simple):
+    assert simplify(line(*sung)) == line(*simple)
+
+
+@pytest.mark.parametrize("sung", [
+    [(0, .5, 59), (.5, 1, 60)],                                   # a slow note
+    [(0, .5, 60), (.5, .6, 65)],                                  # short, but 5 semitones away
+    [(0, .5, 60), (1, 1.1, 62), (2, 2.5, 60)],                    # short, but nothing near in time
+    [(0, .5, 60), (.5, 1, 60), (1.05, 1.5, 60)],                  # really sung again
+    [(0, .5, 60), (.6, 1.1, 72), (1.2, 1.7, 60)],                 # a long leap
+    [(0, .5, 60), (10, 10.2, 72), (20, 20.5, 60)],                # a short leap with no neighbours
+    [(0, 1, 60)],
+    [],
+])
+def test_simplify_keeps(sung):
+    assert simplify(line(*sung)) == line(*sung)
+
+
+def test_simplify_drops_a_stray_leap():
+    sung = line((0, .5, 60), (.5, 1, 62), (1, 1.2, 74), (1.2, 1.7, 62), (1.7, 2, 64))
+    assert simplify(sung) == [*sung[:2], *sung[3:]]
+
+
+def test_simplify_does_not_join_repeats_away_from_a_fold():
+    sung = line((0, .5, 60), (.5, 1, 60), (1, 1.1, 61), (1.1, 1.5, 62))
+    assert simplify(sung) == line((0, .5, 60), (.5, 1, 60), (1, 1.5, 62))
+
+
+def test_simplify_leaves_its_input_alone():
+    sung = line((0, .1, 59), (.1, .6, 60), (.6, .7, 61), (.7, 1, 60))
+    before = copy.deepcopy(sung)
+    simplify(sung)
+    assert sung == before
