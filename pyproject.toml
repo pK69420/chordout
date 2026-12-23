@@ -8,6 +8,8 @@ dependencies = [
     "librosa>=0.11.0",
     "lv-chordia>=1.1.0",
     "numpy>=2.5.5",
+    # For swift-f0. Before allowing a newer one, check that ORT_DISABLE_TELEMETRY still stops its reports.
+    "onnxruntime>=1.32,<1.33",
     "pretty-midi>=0.2.11.post0",
     "soundfile>=0.14.0",
     "swift-f0[audio]>=0.3.0",

@@ -1,6 +1,8 @@
 import os
 import subprocess
 import sys
+from importlib.util import find_spec
+from pathlib import Path
 
 import numpy as np
 import pretty_midi
@@ -83,6 +85,18 @@ def test_silence_has_no_notes():
     assert pitches(sung((None, 1))) == both()
 
 
+WEAK = .08, .7, -20.0       # enough for a detailed note, too little for a simple one
+UNSURE = .16, .75, -20.0    # enough for both
+
+
+@pytest.mark.parametrize("parts", [
+    [(60, *WEAK)],
+    [(60, *UNSURE), (None, .2), (70, *UNSURE), (None, .2), (62, *WEAK)],   # two leaps that drop each other
+])
+def test_no_simple_notes_is_no_singing(parts):
+    assert pitches(sung(*parts)) == both()
+
+
 def test_faint_leakage_between_phrases_is_not_a_note():
     leak = (64, .5, 1.0, -65.0)
     assert pitches(sung(leak, (69, 1), leak)) == both(69)
@@ -153,3 +167,8 @@ def test_swift_f0_does_not_send_usage_data():
             "print(os.environ['ORT_DISABLE_TELEMETRY'])")
     env = {k: v for k, v in os.environ.items() if k != "ORT_DISABLE_TELEMETRY"}
     assert subprocess.check_output([sys.executable, "-c", code], env=env, text=True) == "1\n"
+
+
+def test_installed_onnxruntime_still_knows_the_telemetry_setting():
+    binary, = (Path(find_spec("onnxruntime").origin).parent / "capi").glob("onnxruntime_pybind11_state*.so")
+    assert b"ORT_DISABLE_TELEMETRY" in binary.read_bytes()

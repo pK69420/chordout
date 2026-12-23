@@ -11,7 +11,7 @@ voice and instrumental as audio.
 **Status:** the first version is built: chord sheet, separated audio, melody, sheet music and player.
 **Next feature:** play-along with the original recording. It needs its own design first.
 
-The melody has two versions: detailed (every note heard) and simple (easier to follow, the default).
+The melody has two versions: detailed (keeps quick slides and ornaments) and simple (easier to follow, the default).
 `transcribe` in `melody.py` makes both from one pitch track; they differ in how long a pitch must hold.
 
 ## Tech stack

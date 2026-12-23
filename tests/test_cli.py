@@ -284,6 +284,16 @@ def test_analyse_skips_the_melody_of_faint_leakage(tmp_path, no_models, monkeypa
     assert song.notes == song.simple == []
 
 
+def test_voice_too_weak_for_the_simple_melody_is_no_singing(tmp_path, no_models, monkeypatch, capsys):
+    monkeypatch.setattr(models, "separate", lambda path: (*stems(), 44100))
+    five = np.ones(5)
+    monkeypatch.setattr(models, "track_pitch",
+                        lambda audio, sr: PitchResult(np.arange(5) * .016, 220 * five, .7 * five, -20 * five))
+    assert main([str(wav(tmp_path / "tone.wav"))]) == 0
+    assert "No singing found" in capsys.readouterr().out
+    assert not list((tmp_path / "tone").glob("*.mid"))
+
+
 @pytest.mark.parametrize("error", [None, RuntimeError])
 def test_chords_come_from_the_instrumental_in_a_temporary_file(tmp_path, no_models, monkeypatch, error):
     vocals, instrumental = stems() * [[[0]], [[20]]]    # peaks well above full scale

@@ -68,7 +68,9 @@ def transcribe(pitch) -> tuple[list[Note], list[Note]]:
         notes = [Note(start, end, round(midi - tuning)) for start, end, midi in sung]
         return [note for i, note in enumerate(notes) if not _is_fake(notes, i, pitch.confidence)]
 
-    return named(detailed), named(simple)
+    melodies = named(detailed), named(simple)
+    # A voice too weak for one simple note is not singing.
+    return melodies if melodies[1] else ([], [])
 
 
 def write_midi(notes: list[Note], tempo: float | None, path: Path) -> None:
