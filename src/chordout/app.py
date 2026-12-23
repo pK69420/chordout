@@ -23,6 +23,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from queue import SimpleQueue
 from urllib.parse import parse_qs, unquote
 
 from chordout import cli
@@ -31,9 +32,15 @@ from chordout.player import fill_page
 
 COMMAND = [sys.executable, str(Path(sys.executable).with_name("chordout"))]
 WORK = ".chordout-app-"     # the start of a working folder's name; tempfile adds 8 characters
+PORT = 24673                # CHORD on a phone; the browser keeps the player's volume for each port
 LARGEST = 1 << 30           # bytes in an added file
 PIECE = 1 << 20
 PATIENCE = 10               # seconds a conversion gets to stop by itself
+
+
+# What the player needs and no more, so that a file in a song folder can't use the app.
+POLICY = ("default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+          "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 
 
 class Refused(Exception):
@@ -99,18 +106,21 @@ def _file_name(query: str) -> str:
     return name
 
 
-def _move(source: Path, target: Path) -> None:
-    """Rename, but never over something. Creating the target first fails if it exists."""
-    if folder := source.is_dir():
-        target.mkdir()
-    else:
-        target.open("x").close()
+def _put_beside(source: Path, target: Path) -> None:
+    """Give a file a second name, or a copy where the disk can't do that. Fails if the target exists."""
     try:
-        source.rename(target)   # replaces only what was just created; a folder that is no longer empty stays
-    except OSError:
-        with suppress(OSError):
-            target.rmdir() if folder else target.unlink()
+        os.link(source, target)
+    except FileExistsError:
         raise
+    except OSError:
+        with source.open("rb") as old, target.open("xb") as new:
+            try:
+                shutil.copyfileobj(old, new)
+            except OSError:
+                with suppress(OSError):
+                    if os.path.samestat(os.fstat(new.fileno()), target.stat()):
+                        target.unlink()
+                raise
 
 
 class App:
@@ -143,17 +153,19 @@ class App:
     def state(self) -> dict:
         with self.changed:      # before the songs, so that a song is never in neither
             jobs = [job.public() for job in self.jobs if job.state != "adding"]
-        songs = [{"folder": folder, "title": title, "facts": facts}
-                 for folder, title, facts in list_songs(self.folder)[0] if self.file(folder, "player.html")]
+        try:
+            songs = [{"folder": folder, "title": title, "facts": facts}
+                     for folder, title, facts in list_songs(self.folder)[0] if self.file(folder, "player.html")]
+        except OSError as error:
+            raise Refused(500, f"can't read the songs folder {self.folder}: {error.strerror}") from error
         return {"jobs": jobs, "songs": songs}
 
     def file(self, song: str, name: str) -> Path | None:
-        """A file in a finished song folder, unless a link leads somewhere else."""
+        """A file in a finished song folder, but no links."""
         if any(not part or part.startswith(".") or "/" in part or "\0" in part for part in (song, name)):
             return None
-        path = Path(os.path.realpath(self.folder / song / name))
-        inside = path.parent.parent == self.folder
-        return path if inside and os.path.isfile(path) and is_song(self.folder / song) else None
+        path = self.folder / song / name
+        return path if os.path.realpath(path) == str(path) and os.path.isfile(path) and is_song(path.parent) else None
 
     def add(self, name: str, pieces: Iterable[bytes]) -> dict:
         """Save a file and put it in line."""
@@ -291,14 +303,11 @@ class App:
                 [*COMMAND, str(job.audio)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 encoding="utf-8", errors="replace", env=environment, process_group=0, pass_fds=(self.lock,))
         lines = []
-        with process.stdout:
-            for line in map(str.strip, process.stdout):
-                if line:
-                    lines.append(line)
-                if line.endswith("...") and not job.cancelled:
-                    job.step = line
-        while not self._ended(process):
+        reader = threading.Thread(target=self._read, args=(job, lines), daemon=True)
+        reader.start()
+        while not self._ended(process):     # not the end of the output, which a child can keep open
             time.sleep(.05)
+        reader.join(1)
         if job.cancelled:
             return ""
         told = [line for line in lines if line.startswith("chordout: ")]
@@ -313,6 +322,14 @@ class App:
         last = lines[-1] if lines else f"it stopped with code {process.returncode}"
         return f"Something went wrong: {last} (more in Terminal)"
 
+    def _read(self, job: Job, lines: list[str]) -> None:
+        with job.process.stdout as output:
+            for line in map(str.strip, output):
+                if line:
+                    lines.append(line)
+                if line.endswith("...") and not job.cancelled:
+                    job.step = line
+
     def _ended(self, process: subprocess.Popen) -> bool:
         with self.changed:
             if process.poll() is None:
@@ -326,12 +343,18 @@ class App:
         with self.changed:
             if job.cancelled:
                 return
-            _move(job.audio, self.folder / job.name)
+            target = self.folder / result.name
+            target.mkdir()              # fails if it exists
             try:
-                _move(result, self.folder / result.name)
+                result.rename(target)   # replaces only an empty folder
             except OSError:
-                (self.folder / job.name).unlink()
+                with suppress(OSError):
+                    target.rmdir()
                 raise
+        try:        # second, because the song is whole without it
+            _put_beside(job.audio, self.folder / job.name)
+        except OSError as error:
+            _log(f"chordout: {job.name} is not in the songs folder with its song: {error.strerror}")
         self.update_library()
 
     def update_library(self) -> None:
@@ -343,7 +366,10 @@ class App:
 
 class Server(ThreadingHTTPServer):
     def __init__(self, app: App):
-        super().__init__(("127.0.0.1", 0), Handler)
+        try:
+            super().__init__(("127.0.0.1", PORT), Handler)
+        except OSError:     # taken
+            super().__init__(("127.0.0.1", 0), Handler)
         self.app = app
         self.secret = secrets.token_urlsafe()
         self.host = f"127.0.0.1:{self.server_port}"
@@ -371,6 +397,8 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _answer(self, answer: Callable[[], None], changes: bool = False) -> None:
+        with suppress(Refused):
+            self.left = self._length()
         try:
             # Another website can point its own name at this address, so the name counts too.
             if self.headers.get_all("Host") != [self.server.host]:
@@ -378,18 +406,23 @@ class Handler(BaseHTTPRequestHandler):
             own = f"http://{self.server.host}"
             if self.headers.get("Origin", own) != own:
                 raise Refused(403, "other websites can't use the app")
-            secret = self.headers.get("X-Chordout", "")
-            if changes and not secrets.compare_digest(secret.encode(), self.server.secret.encode()):
+            # Reading needs no secret, but a page that sends an old one has to hear it.
+            secret = self.headers.get("X-Chordout", "" if changes else self.server.secret)
+            if not secrets.compare_digest(secret.encode(), self.server.secret.encode()):
                 raise Refused(403, "this page is from an earlier start of the app; reload it")
             answer()
         except Refused as refusal:
+            # A browser shows the answer only after it has sent everything.
+            with suppress(Refused):
+                for _ in self._pieces():
+                    pass
             self._send_json(refusal.status, {"error": str(refusal)})
 
     def _get(self) -> None:
         path = self.path.partition("?")[0]
         if path in ("/", "/library.html"):      # players link to ../library.html
             page = fill_page("app.html", {"secret": self.server.secret, "largest": str(LARGEST)})
-            self._head(200, "text/html", len(page := page.encode()))
+            self._head(200, "text/html", len(page := page.encode()), "frame-ancestors 'none'")
             self.wfile.write(page)
         elif path == "/state":
             self._send_json(200, self.server.app.state())
@@ -411,6 +444,10 @@ class Handler(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         if path != "/songs":
             raise Refused(404, "not found")
+        self._length()
+        self._send_json(201, self.server.app.add(_file_name(query), self._pieces()))
+
+    def _length(self) -> int:
         length = self.headers.get("Content-Length")
         if length is None or "Transfer-Encoding" in self.headers:
             raise Refused(411, "the size of the file is missing")
@@ -418,16 +455,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(400, "the size of the file is not a number")
         if int(length) > LARGEST:
             raise Refused(413, "the file is larger than 1 GB")
-        self.left = int(length)
-        try:
-            job = self.server.app.add(_file_name(query), self._pieces())
-        except Refused:
-            # A browser shows the answer only after it has sent everything.
-            with suppress(Refused):
-                for _ in self._pieces():
-                    pass
-            raise
-        self._send_json(201, job)
+        return int(length)
 
     def _pieces(self) -> Iterator[bytes]:
         """The rest of the body."""
@@ -453,14 +481,14 @@ class Handler(BaseHTTPRequestHandler):
         self._head(status, "application/json", len(body))
         self.wfile.write(body)
 
-    def _head(self, status: int, kind: str | None = None, length: int = 0) -> None:
+    def _head(self, status: int, kind: str | None = None, length: int = 0, policy: str = POLICY) -> None:
         self.send_response(status)
         if kind:
             self.send_header("Content-Type", f"{kind}; charset=utf-8" if kind.startswith("text/") else kind)
             self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
         # Other websites can't put the pages in a frame, load the files or have their kind guessed.
-        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", policy)
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
@@ -471,20 +499,19 @@ STOPS = signal.SIGINT, signal.SIGTERM, signal.SIGHUP       # Ctrl-C, `kill`, and
 
 def run(folder: Path) -> int:
     folder.mkdir(parents=True, exist_ok=True)
+    # Only noted: raising an exception could interrupt the stopping when a second signal comes.
+    stops = SimpleQueue()
+    for stop in STOPS:
+        signal.signal(stop, lambda number, frame: stops.put(number))
     app = App(folder)
-    try:
-        for stop in STOPS:
-            signal.signal(stop, signal.default_int_handler)
-        with Server(app) as server:
-            address = f"http://{server.host}/"
-            cli._say(f"The app is at {address}. Songs go to {app.folder}. Press Ctrl-C to stop it.")
-            with suppress(webbrowser.Error, OSError):
-                webbrowser.open(address)
-            server.serve_forever()
-    except KeyboardInterrupt:
+    server = Server(app)
+    address = f"http://{server.host}/"
+    cli._say(f"The app is at {address}. Songs go to {app.folder}. Press Ctrl-C to stop it.")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with suppress(webbrowser.Error, OSError):
+        webbrowser.open(address)
+    stops.get()
+    with suppress(OSError):     # the Terminal window may be gone
         cli._say("Stopping...")
-    finally:
-        for stop in STOPS:      # a second Ctrl-C must not leave a conversion running
-            signal.signal(stop, signal.SIG_IGN)
-        app.close()
+    app.close()
     return 0

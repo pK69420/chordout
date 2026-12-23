@@ -124,10 +124,12 @@ Songs go to `~/Music/chordout`, which is made if it is missing. For another fold
 - Nothing is ever overwritten. A file is refused if its name is taken in the songs folder, also if it differs only in
   capitals or in its extension.
 - A file can be up to 1 GB. The limits on length and format are the same as for the command, and are checked when you add it.
-- Only this Mac can reach the page, and other websites can't use it. Its address changes each time you start the app,
-  so bookmark `library.html` instead, and the player forgets its volume when the app is started again.
-- Only one app can run for each folder. If the app itself is killed, starting it again can fail for up to a few
-  minutes, until its last conversion has ended.
+- Only this Mac can reach the page, and other websites can't use it. Another account on the same Mac could open it while
+  the app runs.
+- The address stays the same unless another program uses it. A page left open from an earlier start tells you to reload it.
+- Only one app can run for each folder. Two apps for two folders can convert at the same time, which can take 16 GB of
+  memory, so run one. If the app itself is killed, starting it again can fail for up to a few minutes, until its last
+  conversion has ended.
 
 ### The player
 

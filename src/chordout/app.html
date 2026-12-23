@@ -26,7 +26,7 @@ const headers = { "X-Chordout": document.querySelector("meta[name=secret]").cont
 const STOPPED = "The app was stopped. To start it again, run this in Terminal: uv run chordout --app";
 const LARGEST = {{largest}};    // bytes; the server hangs up on more
 const say = text => { $("message").textContent = text; };
-let shown = "";
+let shown = "", trouble = "";
 
 function add(parent, tag, text) {
   const element = parent.appendChild(document.createElement(tag));
@@ -36,8 +36,10 @@ function add(parent, tag, text) {
 
 async function refresh() {
   try {
-    const state = await (await fetch("/state")).json();
-    if ($("message").textContent === STOPPED) say("");
+    const answer = await fetch("/state", { headers }), state = await answer.json();
+    if (!answer.ok) throw new Error(state.error);
+    if (trouble && $("message").textContent === trouble) say("");
+    trouble = "";
     if (JSON.stringify(state) === shown) return;     // keeps the focus where it is
     shown = JSON.stringify(state);
     $("jobs").replaceChildren();
@@ -53,7 +55,10 @@ async function refresh() {
       add(add($("songs"), "li", ""), "a", [song.title, ...song.facts].join(", ")).href =
         `/${encodeURIComponent(song.folder)}/player.html#library`;
     }
-  } catch { say(STOPPED); }
+  } catch (error) {
+    trouble = error instanceof TypeError ? STOPPED : error.message;     // no answer, or the app's own line
+    say(trouble);
+  }
 }
 
 $("files").onchange = async () => {

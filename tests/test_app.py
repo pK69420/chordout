@@ -37,8 +37,10 @@ if what == "fail":
 if what == "crash":
     print("chordout: only a warning", file=sys.stderr, flush=True)
     raise ValueError("out of luck")
-if what == "orphan":
-    child = subprocess.Popen(["sleep", "60"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+if what in ("orphan", "holder"):
+    output = subprocess.DEVNULL if what == "orphan" else None
+    print("Holding", flush=True)
+    child = subprocess.Popen(["sleep", "6"], stdout=output, stderr=output)
     note(f"pids {child.pid}")
     os.kill(os.getpid(), signal.SIGKILL)
 if what in ("hang", "stubborn"):
@@ -134,6 +136,7 @@ def start(tmp_path, monkeypatch):
         if path.read_bytes() == b"noise":
             raise cli.InputError(f"can't read {path} as audio")
     monkeypatch.setattr(cli, "_load", check)
+    monkeypatch.setattr(app_module, "PORT", 0, raising=False)
     # A shell that starts the tests in the background lets them, and so the stand-in, ignore Ctrl-C.
     signal.signal(signal.SIGINT, signal.default_int_handler)
     temporary = tmp_path / "tmp"
@@ -228,6 +231,17 @@ def test_a_killed_command_leaves_no_children(client):
     wait_for(lambda: not alive(pid))
 
 
+def test_a_child_that_keeps_the_output_open_does_not_delay_the_end(client):
+    client.add("a.mp3", "holder")
+    wait_for(lambda: client.log and "pids" in client.log[-1])
+    before = time.monotonic()
+    job = wait_for(lambda: [job for job in client.jobs if job["state"] == "failed"])[0]
+    assert time.monotonic() - before < 2
+    assert "Holding" in job["error"]
+    pid = int(client.log[-1].split()[1])
+    wait_for(lambda: not alive(pid))
+
+
 def test_what_terminal_shows_survives_a_check_of_another_file(client, monkeypatch, capfd):
     hidden, free = threading.Event(), threading.Event()
 
@@ -256,21 +270,90 @@ def test_a_command_that_cannot_start_is_a_failed_job(client, monkeypatch):
     assert client.files() == ["library.html"]
 
 
-@pytest.mark.parametrize("name", ["long", "long.mp3"])
-def test_what_appeared_meanwhile_is_never_replaced(client, monkeypatch, name):
+def test_a_folder_that_appeared_meanwhile_stays(client, monkeypatch):
     publish = App._publish
 
     def late(self, job):
-        path = client.folder / name
-        path.write_text("mine") if path.suffix else path.mkdir()
+        (client.folder / "long").mkdir()
         publish(self, job)
     monkeypatch.setattr(App, "_publish", late)
     client.add("long.mp3")
     job = wait_for(lambda: [job for job in client.jobs if job["state"] == "failed"])[0]
-    assert f"{name} already exists" in job["error"]
-    assert client.files() == ["library.html", name]
-    path = client.folder / name
-    assert path.read_text() == "mine" if path.is_file() else not list(path.iterdir())
+    assert "long already exists" in job["error"]
+    assert client.files() == ["library.html", "long"] and not list((client.folder / "long").iterdir())
+
+
+@pytest.fixture
+def no_links(monkeypatch):      # as on an exFAT disk
+    def link(*args):
+        raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+    monkeypatch.setattr(os, "link", link)
+
+
+def write_when(monkeypatch, client, owner, name):
+    """Another program puts its long.mp3 in the songs folder just before each call of this function."""
+    real, turns = getattr(owner, name), []
+
+    def late(*args, **kwargs):
+        if any(Path(arg).name == "long.mp3" for arg in args if isinstance(arg, (str, Path))):
+            (client.folder / "long.mp3").write_text("mine")
+            turns.append(name)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(owner, name, late)
+    return turns
+
+
+def test_an_audio_file_that_appeared_meanwhile_stays_and_so_does_the_song(client, monkeypatch, capfd):
+    write_when(monkeypatch, client, os, "link")
+    client.add("long.mp3")
+    wait_for(lambda: not client.jobs)
+    assert client.songs == ["long"] and client.files() == ["library.html", "long", "long.mp3"]
+    assert (client.folder / "long.mp3").read_text() == "mine"
+    assert "long.mp3" in capfd.readouterr().err
+
+
+def test_no_rename_can_replace_the_audio_file(client, monkeypatch):
+    turns = write_when(monkeypatch, client, Path, "rename")
+    client.add("long.mp3")
+    wait_for(lambda: not client.jobs)
+    assert not turns and (client.folder / "long.mp3").read_text() == "ok"
+
+
+def test_a_disk_without_hard_links(client, no_links):
+    client.add("a.mp3")
+    wait_for(lambda: not client.jobs)
+    assert client.files() == ["a", "a.mp3", "library.html"] and (client.folder / "a.mp3").read_text() == "ok"
+
+
+def test_a_disk_without_hard_links_keeps_what_is_there(tmp_path, no_links):
+    (tmp_path / "from").write_text("ok")
+    (tmp_path / "to").write_text("mine")
+    with pytest.raises(FileExistsError):
+        app_module._put_beside(tmp_path / "from", tmp_path / "to")
+    assert (tmp_path / "to").read_text() == "mine"
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+def test_a_failed_copy_removes_only_itself(tmp_path, no_links, monkeypatch, replaced):
+    target = tmp_path / "to"
+
+    def full(source, new):
+        if replaced:
+            (tmp_path / "other").write_text("mine")
+            (tmp_path / "other").rename(target)
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+    monkeypatch.setattr(app_module.shutil, "copyfileobj", full)
+    (tmp_path / "from").write_text("ok")
+    with pytest.raises(OSError, match="No space left"):
+        app_module._put_beside(tmp_path / "from", target)
+    assert target.read_text() == "mine" if replaced else not target.exists()
+
+
+def test_a_song_without_its_audio_file_is_whole(client):
+    add_song(client.folder, "a")        # as after a crash between the two moves
+    assert client.songs == ["a"]
+    status, answer = client.add("a.mp3")
+    assert status == 409 and "a song with that name is already in the songs folder" in answer["error"]
 
 
 def test_a_library_that_cannot_be_written_keeps_the_song(client, capfd):
@@ -317,13 +400,13 @@ def test_cancel_an_unknown_job(client):
     assert client.ask("DELETE", "/songs")[0] == 404
 
 
-@pytest.mark.parametrize("stop", [signal.SIGINT, signal.SIGHUP])
-def test_stopping_the_app_leaves_nothing(tmp_path, start, stop):
+@pytest.mark.parametrize("stops", [[signal.SIGINT], [signal.SIGHUP], [signal.SIGHUP] * 2, [signal.SIGINT, signal.SIGTERM]])
+def test_stopping_the_app_leaves_nothing(tmp_path, start, stops):
     folder = tmp_path / "songs"
     script = f"""
 import sys
 from chordout import app, cli
-app.COMMAND = {app_module.COMMAND!r}
+app.COMMAND, app.PORT = {app_module.COMMAND!r}, 0
 cli._load = lambda path: None
 cli.shutil.which = lambda name: name
 sys.exit(cli.main(["--app", {str(folder)!r}]))
@@ -335,7 +418,7 @@ sys.exit(cli.main(["--app", {str(folder)!r}]))
 
         def ask(method, path, body=None, secret=""):
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-            connection.request(method, path, body, {"X-Chordout": secret})
+            connection.request(method, path, body, {"X-Chordout": secret} if secret else {})
             return connection.getresponse().read().decode()
         secret = re.search(r'name="secret" content="([^"]+)"', ask("GET", "/"))[1]
         ask("PUT", "/songs?name=a.mp3", b"hang", secret)
@@ -346,7 +429,9 @@ sys.exit(cli.main(["--app", {str(folder)!r}]))
         # A second app for the same folder is told so.
         with pytest.raises(cli.InputError, match="already running"):
             App(folder)
-        process.send_signal(stop)
+        for stop in stops:
+            process.send_signal(stop)
+            time.sleep(.0002)       # the second one arrives while the first is being handled
         output = process.communicate(timeout=10)[0]
     finally:
         process.kill()
@@ -423,6 +508,27 @@ def test_the_default_folder(tmp_path, monkeypatch):
 
 
 # Who may ask
+
+def test_the_same_port_every_time_unless_it_is_taken(start, monkeypatch):
+    app = start().app
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        port = other.getsockname()[1]
+        monkeypatch.setattr(app_module, "PORT", port)
+        other.listen()
+        with Server(app) as server:
+            assert server.server_port not in (0, port)
+    for _ in range(2):
+        with Server(app) as server:
+            assert server.server_port == port
+
+
+def test_a_page_of_an_earlier_start_is_told_to_reload(client):
+    old = {"X-Chordout": "of the earlier start"}
+    for ask in (("GET", "/state"), ("DELETE", "/jobs/1"), ("PUT", "/songs?name=a.mp3", b"x" * 20_000_000)):
+        status, answer = client.ask(*ask, headers=old)
+        assert status == 403 and "reload" in answer["error"]
+
 
 def test_listens_on_this_mac_only(start):
     server = Server(start().app)
@@ -574,6 +680,26 @@ def test_not_audio_is_refused_at_once(client):
 
 # Reading files
 
+def test_song_files_may_not_use_the_app(client):
+    add_song(client.folder, "a")
+    client.ask("GET", "/a/player.html")
+    policy = dict(rule.strip().split(" ", 1) for rule in client.headers["Content-Security-Policy"].split(";"))
+    assert policy == {"default-src": "'none'", "img-src": "data:", "style-src": "'unsafe-inline'",
+                      "script-src": "'unsafe-inline'", "frame-ancestors": "'none'", "base-uri": "'none'",
+                      "form-action": "'none'"}
+
+
+def test_a_songs_folder_that_is_gone(client, capfd):
+    client.folder.rename(client.folder.with_name("moved"))
+    status, answer = client.ask("GET", "/state")
+    assert status == 500 and "songs folder" in answer["error"] and "\n" not in answer["error"]
+    assert client.add("a.mp3")[0] == 507
+    assert client.ask("GET", "/a/player.html")[0] == 404
+    assert capfd.readouterr().err == ""
+    client.folder.with_name("moved").rename(client.folder)
+    assert client.songs == []
+
+
 def test_files_of_finished_songs(client):
     add_song(client.folder, "a")
     (client.folder / "a" / "chords.txt").write_text("เพลง", encoding="utf-8")
@@ -596,11 +722,14 @@ def test_nothing_outside_song_folders_can_be_read(client):
     (client.folder / "linked").symlink_to(outside / "other")
     (client.folder / "a" / "link.html").symlink_to(outside / "other" / "player.html")
     (client.folder / "a" / "loop").symlink_to("loop")
+    (client.folder / ".private").mkdir()
+    (client.folder / ".private" / "notes").touch()
+    (client.folder / "a" / "notes").symlink_to(client.folder / ".private" / "notes")
     (client.folder / "a" / ".secret").touch()
     add_song(client.folder, ".chordout-app-x")
     for path in ("/../other/player.html", "/a/../../other/player.html", "/%2e%2e/other/player.html",
                  "/..%2fother/player.html", "/a/..%2f..%2fother%2fplayer.html", "/linked/player.html", "/a/link.html",
-                 "/a/loop", "/a/.secret", "/.chordout-app-x/player.html", "/./a/player.html", "/a/%00",
+                 "/a/loop", "/a/notes", "/a/.secret", "/.chordout-app-x/player.html", "/./a/player.html", "/a/%00",
                  "/a/" + "x" * 300, f"/{quote(str(outside / 'other'), safe='')}/player.html"):
         assert client.ask("GET", path)[0] == 404, path
     assert client.songs == ["a"]
