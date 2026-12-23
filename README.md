@@ -58,8 +58,8 @@ It also lists the song in `library.html`, beside the MP3: see [All songs](#all-s
 Both melodies follow the sung syllables, so a pitch repeated on a new syllable is a new note. The **detailed**
 one also has quick slides and ornaments as notes of their own. The **simple** one is easier to follow: it
 starts a new note only where the model is surer of one, and a note under 0.16 s that only slides into or out of a
-neighbour, without a new syllable, becomes part of it. Detailed does that only under 0.08 s. Both leave out short,
-far leaps where the pitch was unsure.
+neighbour within 2 semitones, without a new syllable, becomes part of it. Detailed does that only under 0.08 s.
+Both leave out short, far leaps where the pitch was unsure.
 
 The time signature is guessed for the whole song, 3/4 or 4/4, and shown as an estimate. Each note is moved to
 the nearest sixteenth, or to a triplet where a stretch of the song is sung in triplets. If two notes land on the

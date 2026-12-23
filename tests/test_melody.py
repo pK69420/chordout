@@ -119,6 +119,14 @@ def test_transition_joins_across_the_weaker_break():
     assert simple(row, voice=after) == [(0, .5, 60), (.5, .9, 62)]
 
 
+def test_level_of_the_voice_changes_no_joins():
+    voice = spoken((.39, 1), (.02, .6), (.38, 1), (.03, .1), (1, 1))
+    row = in_a_row((60, .4), (61, .1), (62, .3), (62, .1), (62, .4))
+    joined = simple(row, voice=voice)
+    assert 1 < len(joined) < len(row)
+    assert simple(row, voice=voice * .05) == joined
+
+
 def test_transition_between_two_long_notes_does_not_join_them():
     assert len(simple(in_a_row((60, .4), (60, .1), (60, .4)), voice=tone(1))) == 2
 
@@ -129,11 +137,13 @@ def test_fast_syllables_on_one_pitch_stay():
     assert [n[2] for n in simple(row, voice=voice)] == [57] * 6
 
 
-def test_short_syllable_with_an_attack_but_no_dip_stays():
+@pytest.mark.parametrize("edge", [.3, .24, .22])   # the attack is at .3
+def test_short_syllable_with_an_attack_but_no_dip_stays(edge):
     dull = np.sin(2 * np.pi * 220 * np.arange(round(.3 * SR)) / SR)
     bright = tone(1)
     voice = np.concatenate([dull * bright.std() / dull.std(), bright])
-    assert simple([(0.0, .3, 57.0), (.3, .42, 57.0)], voice=voice) == [(0, .3, 57), (.3, .42, 57)]
+    row = [(0.0, edge, 57.0), (edge, edge + .12, 57.0)]
+    assert simple(row, voice=voice) == [(0, edge, 57), (edge, pytest.approx(edge + .12), 57)]
 
 
 @pytest.mark.parametrize("notes", [

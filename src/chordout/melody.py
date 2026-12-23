@@ -175,7 +175,9 @@ def _join_transitions(notes: list[Note], limit: float, loudness: np.ndarray, gai
         if (min(lengths[i : i + 2]) < limit and following.start - note.end < TOUCHING
                 and abs(note.midi - following.midi) <= TRANSITION_SEMITONES):
             dip, at = _dip(following.start, loudness), round(following.start * RATE / HOP)
-            if dip < CLEAR_DIP and gain[max(0, at - 6) : at + 7].max() < CLEAR_ATTACK:
+            # Up to where `_split` still takes an attack for this edge's own.
+            late = round(EDGE_SECONDS * RATE / HOP)
+            if dip < CLEAR_DIP and gain[max(0, at - 6) : at + late + 1].max() < CLEAR_ATTACK:
                 breaks.append((dip, i))
     # The weakest breaks go first. A note that was joined, or that others joined, joins no further,
     # so one note takes in at most its two neighbours and a run never becomes one long note.
