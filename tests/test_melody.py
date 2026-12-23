@@ -319,6 +319,34 @@ def test_the_chord_is_the_one_at_the_middle_of_the_note():
     assert in_g(74.6, chords=chords) == 75
 
 
+@pytest.mark.parametrize("curve, written", [
+    ([66.2] * 6 + [65.5, 65, 64.5, 64.2, 64, 63.8] + [*np.linspace(63.6, 60, 13)], 66),   # held, then falls away
+    ([62.2] * 7 + [*np.linspace(62.5, 64, 6)] + [64] * 4 + [62.3] * 13, 62),              # a bump inside it
+    (np.linspace(64.2, 61.7, 8), 62),                                                       # only slides down to it
+])
+def test_note_of_the_chord_that_a_voice_leaves_or_falls_to_is_written(curve, written):
+    assert in_g(64, curve, **under("D:maj")) == written
+    assert in_g(64, curve, **under("E:min")) == 64
+
+
+@pytest.mark.parametrize("curve", [
+    [66] * 6 + [64] * 24,                        # from the note before
+    [64] * 30,
+    64 + .5 * np.sin(np.arange(30) * .55),       # vibrato
+    [*np.linspace(61.2, 62.9, 6), 63.2, 64, 64],  # a scoop up into it
+    [60] * 5 + [63.2] * 6 + [62, 61, 60],        # rests above the chord's note, then falls away
+    np.linspace(64.6, 61.9, 8),                  # mostly nearer to its own pitch
+])
+def test_note_outside_the_chord_stays_if_the_voice_did_not_leave_the_chord_for_it(curve):
+    assert in_g(64, curve, **under("D:maj")) == 64
+
+
+def test_chord_does_not_decide_if_the_key_does_not_fit_the_singing():
+    slide = np.linspace(64.2, 61.7, 8)
+    assert in_g(64, slide, **under("D:maj")) == 62
+    assert in_g(64, slide, key="C#", **under("D:maj")) == 63
+
+
 def test_key_that_does_not_fit_the_singing_changes_nothing():
     row = in_a_row(*IN_G, (69.4, .48), (70.4, .48), *IN_G)
     expected = [67, 69, 71, 72, 74, 76, 78, 79]
@@ -337,7 +365,8 @@ VERSE = 67, 71, 69, 66, 64, 67, 69, 71, 72, 71, 67, 62, 74, 71, 69, 67   # four 
 def verses(*fourth, chords=(), sung=lambda seconds, midi: np.full(round(seconds / FRAME), midi)):
     """The verse once for each pitch of its fourth note, how that is written, and everything else that is."""
     row = in_a_row(*[(pitch, .5) for last in fourth for pitch in (*VERSE[:3], last, *VERSE[4:])])
-    curve = np.concatenate([sung(end - start, midi) for start, end, midi in row])
+    # Whole frames between the edges, or the curve drifts away from the notes.
+    curve = np.concatenate([sung((round(end / FRAME) - round(start / FRAME)) * FRAME, midi) for start, end, midi in row])
     found = melodies(row, pitch=track(curve), voice=quiet(8 * len(fourth)), key="G", chords=chords,
                      bars=[2.0 * i for i in range(4 * len(fourth) + 1)])
     for notes in found:
@@ -360,6 +389,18 @@ def test_third_of_the_chord_is_kept_among_repeats_with_another_chord():
 def test_clear_variation_between_repeats_stays():
     assert verses(66.9, 66.1, 66.8) == [[67, 66, 67]] * 2
     assert verses(66.9, 65.1, 66.8) == [[67, 65, 67]] * 2
+
+
+def test_repeats_also_settle_a_larger_difference():
+    assert verses(66.9, 64.6, 66.8) == [[67, 67, 67]] * 2
+
+
+def test_note_that_only_slides_takes_the_pitch_of_its_repeats():
+    def sung(seconds, midi):
+        frames = round(seconds / FRAME)
+        return np.linspace(55, 66, frames) if midi == 64.2 else np.full(frames, midi)
+
+    assert verses(66.9, 64.2, 64.2, 64.2, 66.8, sung=sung) == [[67] * 5] * 2
 
 
 def test_pitch_between_the_ones_sung_is_no_pitch():

@@ -64,7 +64,8 @@ Both leave out short, far leaps where the pitch was unsure.
 A voice often slides up into a note, dips inside it or falls away at its end. So a note gets the pitch the voice
 reaches: the middle pitch of the half of the note where it is highest, without the first and last fifth. A note that is
 held for most of its time and only rises at its end keeps the held pitch, and one with normal vibrato gets the middle
-of the vibrato.
+of the vibrato. If that pitch is outside the chord, but the voice first rested on a note of the chord or slid down to
+one, the note of the chord is written.
 
 A pitch outside the key and the chord at that moment is written only if it is sung clearly: the middle pitch of the
 whole note is within a quarter of a semitone of it, and about half of the note stays within half a semitone. A note
@@ -72,9 +73,10 @@ under about 0.1 s must stay there all the time, and one under 0.08 s is too shor
 the nearest one that belongs. If too much of the singing is clearly outside the
 estimated key, each pitch simply goes to the nearest semitone.
 
-Where a phrase of the melody repeats, the repeats settle a doubtful note together. If they differ on it by one semitone,
-it is written the way most of them have it, provided their measured pitches together say the same. A difference of
-two semitones or more stays, and so does a note held clearly on its own pitch. A phrase that comes back a semitone
+Where a phrase of the melody repeats, the repeats vote on each note. If at least 60% of them, and at least two, have the
+same pitch, the others are written that way too, however far off they are. A note where the voice only slides has no
+vote while the others can decide. Like bars inside one phrase vote together. A note held clearly on its own pitch
+stays, and so does one that the repeats of its own bar agree on, such as a different ending. A phrase that comes back a semitone
 higher or lower, as in a last chorus in a new key, does not count as a repeat of the earlier ones.
 
 The time signature is guessed for the whole song, 3/4 or 4/4, and shown as an estimate. Each note is moved to
@@ -184,9 +186,10 @@ If the folder already exists, chordout stops and leaves it alone.
   outside both that is under 0.08 s, slid through, sung a little off or sung with vibrato wider than about 0.6
   semitone to each side is lost the same way.
 - Vibrato wider than about 0.6 semitone to each side can put a note under 0.4 s in the key one step too high.
-- A voice that starts above a note and falls into it can be written a note too high.
-- Small differences between verses can be evened out: where a repeated phrase has a note a semitone higher or lower
-  on purpose, it can be written like the other repeats. A mistake that most repeats share can spread to the others.
+- A voice that starts above a note and falls into it can be written a note too high, most easily if it starts on a note
+  of the chord.
+- Small differences between verses can be evened out: where one repeat of a phrase has another note on purpose, it can
+  be written like the other repeats unless it is held clearly. A mistake that most repeats share can spread to the others.
   Around a key change of a semitone, a few notes can still be pulled into the old key if the singing is unsteady.
 - Notes are usually moved by less than 50 ms, so small pushes and delays in the singing are lost; `heard` in
   `song.json` and the recording have them. A gap of a sixteenth or less between notes is closed. Swing comes out

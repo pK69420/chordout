@@ -43,6 +43,7 @@ CLOSE_SEMITONES = 1.5
 STEADY_SEMITONES = 0.5
 STEADY_SHARE = 0.7
 STEADY_FRAMES = 5  # 80 ms; a scoop into a note can slow down for less
+START_SEMITONES = 0.3  # between the lowest and the highest pitch where a voice rests on a note before it leaves it
 # A shorter note than this, in seconds, can be a slide between two notes of one syllable. Detailed keeps more of them.
 SIMPLE_TRANSITION = 0.16
 DETAILED_TRANSITION = 0.08
@@ -96,6 +97,11 @@ def _chord_notes(start: float, end: float, chords: list[Chord]) -> set[int]:
     return {tone % 12 for tone in chord_pitches(label)}
 
 
+def _near(tracked: np.ndarray, midi: int) -> int:
+    """How many of the pitches are near a semitone."""
+    return int((abs(tracked - midi) <= STEADY_SEMITONES).sum())
+
+
 def _fitted(note: Sung, key: str, chords: list[Chord], tracked: np.ndarray) -> int:
     """The semitone to write for a note: in the key or the chord at that moment, unless one outside is sung clearly.
 
@@ -106,10 +112,9 @@ def _fitted(note: Sung, key: str, chords: list[Chord], tracked: np.ndarray) -> i
     if len(tracked) >= STEADY_FRAMES:
         centre = float(np.median(tracked))
         sung = round(centre)
-        near = (abs(tracked - sung) <= STEADY_SEMITONES).sum()
         enough = min(len(tracked), max(OUTSIDE_FRAMES, OUTSIDE_NEAR * len(tracked)))
         # A voice that reaches another note only came from this one.
-        if (sung % 12 not in inside and near >= enough
+        if (sung % 12 not in inside and _near(tracked, sung) >= enough
                 and abs(centre - sung) <= CLEAR_SEMITONES and abs(pitch - sung) <= CLOSE_SEMITONES):
             return sung
     nearest = round(pitch)
@@ -233,6 +238,25 @@ def _sung_pitch(start: float, end: float, midi: float, pitch, share: float = REA
     return found if abs(found - midi) <= CLOSE_SEMITONES or _is_held(tracked, found, share=share) else midi
 
 
+def _rests(tracked: np.ndarray, semitones: float) -> bool:
+    """Whether a voice stays within so many semitones for STEADY_FRAMES in a row. One that never does only slides."""
+    return any(np.ptp(tracked[i : i + STEADY_FRAMES]) <= semitones for i in range(len(tracked) - STEADY_FRAMES + 1))
+
+
+def _left_note(tracked: np.ndarray, midi: int, pitch: float, chord: set[int]) -> int:
+    """The note of the chord that a voice rests on before it leaves it, or slides down to, or else `midi`."""
+    if midi % 12 in chord or len(tracked) < STEADY_FRAMES:
+        return midi
+    start = tracked[: STEADY_FRAMES + 1]  # the first frame can still be on its way
+    rest, below = round(float(np.median(start))), round(pitch) - 1
+    if rest % 12 in chord and _rests(start, START_SEMITONES) and _near(tracked, rest) >= _near(tracked, midi):
+        return rest
+    if (below % 12 in chord and pitch <= below + 1 + CLEAR_SEMITONES and tracked[-1] <= below
+            and not _rests(tracked, VIBRATO_SEMITONES)):
+        return below
+    return midi
+
+
 def _dip(time: float, loudness: np.ndarray) -> float:
     """How far, in dB, the voice drops around `time`, below the softer of its two sides."""
     at = round(time * RATE / HOP)
@@ -291,6 +315,9 @@ def transcribe(
     detailed, simple = ([(start, end, midi - tuning) for start, end, midi in notes] for notes in (detailed, simple))
     key_fits = _fits_key(detailed, key)
 
+    def whole(note: Note) -> np.ndarray:
+        return _tracked(note.start, note.end, pitch, edge_share=0) - tuning
+
     def written(note: Sung) -> int:
         if not key_fits:
             return round(note[2])
@@ -299,14 +326,18 @@ def transcribe(
     def named(sung: list[Sung], transition: float) -> list[Voiced]:
         notes = [Voiced(start, end, written((start, end, midi)), pitch=midi) for start, end, midi in sung]
         notes = [note for i, note in enumerate(notes) if not _is_fake(notes, i, pitch.confidence)]
-        return _join_transitions(notes, transition, loudness, gain)
+        notes = _join_transitions(notes, transition, loudness, gain)
+        if not key_fits:
+            return notes
+        return [replace(note, midi=_left_note(whole(note), note.midi, note.pitch,
+                                              _chord_notes(note.start, note.end, chords))) for note in notes]
 
     detailed, simple = named(detailed, DETAILED_TRANSITION), named(simple, SIMPLE_TRANSITION)
     # A voice too weak for one simple note is not singing.
     if not simple:
         return [], []
     # From the simple melody for both, because extra ornaments hide what repeats.
-    groups = repeated_bars(simple, [note.pitch for note in simple], bars)
+    groups, wider = repeated_bars(simple, [note.pitch for note in simple], bars)
 
     def in_chord(note: Note, midi: int) -> bool:
         return midi % 12 in _chord_notes(note.start, note.end, chords)
@@ -314,8 +345,8 @@ def transcribe(
     def agreed(notes: list[Voiced]) -> list[Note]:
         clear = [_is_held(_tracked(note.start, note.end, pitch) - tuning, note.midi, CLEAR_SEMITONES)
                  for note in notes]
-        midis = settle(notes, [note.pitch for note in notes], clear, bars, groups,
-                       lambda note, midi: written((note.start, note.end, midi)), in_chord)
+        sure = [_rests(whole(note), VIBRATO_SEMITONES) for note in notes]
+        midis = settle(notes, sure, clear, bars, groups, wider, in_chord)
         return [Note(note.start, note.end, midi) for note, midi in zip(notes, midis)]
 
     return agreed(detailed), agreed(simple)

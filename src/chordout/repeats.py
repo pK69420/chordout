@@ -1,6 +1,6 @@
-"""Where a sung phrase repeats, its repeats settle a note they differ on by one semitone."""
+"""Where a sung phrase repeats, a clear majority of its repeats settles a note they differ on."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from itertools import combinations, pairwise
 from statistics import median
@@ -15,8 +15,7 @@ BAR_SIMILAR = 0.5  # the same for each bar, or an unlike bar beside a repeat wou
 RIVAL = 0.15
 # The middle difference between the measured pitches of a phrase and its repeat, in semitones. After a key change it is 1.
 SAME_KEY = 0.5
-# A note measured this far from the pitch its repeats agree on is nearer to one two semitones away: variation.
-VARIATION = 1.5
+MAJORITY = 0.6  # of the votes on a note
 SAME_PLACE = 0.0375  # bars: 0.15 beat in 4/4, 0.11 in 3/4
 
 
@@ -45,8 +44,9 @@ def _partners(first: list[tuple[float, int]], second: list[tuple[float, int]]) -
     return pairs
 
 
-def repeated_bars(notes: list[Note], pitches: list[float], bars: list[float]) -> list[int]:
-    """A group number for each bar; bars that repeat each other share one.
+def repeated_bars(notes: list[Note], pitches: list[float], bars: list[float]) -> tuple[list[int], list[int]]:
+    """A group number for each bar; bars that repeat each other share one. Then the same, but wider:
+    groups that are alike and belong to one phrase share one too.
 
     `pitches` are the notes' unrounded ones, `bars` the times where bars start.
     """
@@ -73,44 +73,67 @@ def repeated_bars(notes: list[Note], pitches: list[float], bars: list[float]) ->
         if (share >= max(closest[a], closest[b]) - RIVAL and 2 * len(near) >= BAR_SIMILAR * (sizes[a] + sizes[b])
                 and (not near or abs(median(near)) < SAME_KEY)):
             groups = [groups[a] if group == groups[b] else group for group in groups]
+    return groups, _joined(groups, steps, sizes)
+
+
+def _joined(groups: list[int], steps: dict[tuple[int, int], list[float]], sizes: list[int]) -> list[int]:
+    """The groups, with those that are alike joined where they belong to one phrase, which repeats itself."""
+    sets = defaultdict(list)
+    for bar, group in enumerate(groups):
+        sets[group].append(bar)
+    for first, second in combinations([bars for bars in sets.values() if len(bars) > 1], 2):
+        pairs = [(min(a, b), max(a, b)) for a in first for b in second]
+        together = [step for pair in pairs for step in steps[pair]]
+        share = median(2 * len(steps[a, b]) / max(sizes[a] + sizes[b], 1) for a, b in pairs)
+        # A later phrase that is alike can be in another key.
+        near = {bar for pair in pairs if pair[1] - pair[0] <= STRETCH for bar in pair}
+        if len(near) == len(first) + len(second) and share >= SIMILAR and abs(median(together)) < SAME_KEY:
+            groups = [groups[first[0]] if group == groups[second[0]] else group for group in groups]
     return groups
 
 
-def settle(notes: list[Note], pitches: list[float], clear: list[bool], bars: list[float], groups: list[int],
-           write: Callable[[Note, float], int], in_chord: Callable[[Note, int], bool]) -> list[int]:
-    """The pitch to write for each note, where `groups` says which bars repeat each other.
+def settle(notes: list[Note], sure: list[bool], clear: list[bool], bars: list[float], groups: list[int],
+           wider: list[int], in_chord: Callable[[Note, int], bool]) -> list[int]:
+    """The pitch to write for each note, where `groups` and `wider` are from `repeated_bars`.
 
-    Repeats split between two neighbouring pitches at one place decide it together: a note changes only if the median
-    of their unrounded `pitches`, written by `write` for that note, is also how most of them are written. In a tie,
-    all places in the bar that are split between the same two pitches decide. A `clear` note stays as it is, and so
-    do one measured far from the new pitch and one `in_chord` where it is sung but not where its rivals are.
+    The repeats of a note at its place in the bar vote on it, itself included: first the `sure` ones of the wider group,
+    then, if they have no clear majority, all of its own group. If those have none either, and a repeat is a semitone
+    away, all places in the bar that are split between the same two pitches decide.
+    These notes stay as they are: a `clear` one, one that the sure ones of its own group agree on,
+    and one `in_chord` where it is sung but not where its rivals are.
     """
     placed = _by_bar(notes, bars)
-    partners, doubts = defaultdict(list), defaultdict(set)
+    partners, distant = defaultdict(list), defaultdict(list)
     for a, b in combinations(range(len(placed)), 2):
-        if groups[a] == groups[b]:
+        if wider[a] == wider[b]:
             for i, j in _partners(placed[a], placed[b]):
-                partners[i].append(j)
-                partners[j].append(i)
-                if abs(notes[i].midi - notes[j].midi) == 1:
-                    for k in (i, j):
-                        doubts[k].add((groups[a], min(notes[i].midi, notes[j].midi)))
-    # With repeats a semitone below and others above, it is no choice between two.
-    between = {i for i, found in doubts.items() if len(found) > 1}
-    splits = defaultdict(list)
-    for i, found in doubts.items():
-        if i not in between:
-            splits[min(found)].append(i)
+                for found in (partners, distant) if groups[a] == groups[b] else (distant,):
+                    found[i].append(j)
+                    found[j].append(i)
+
+    def majority(voters: list[int]) -> int | None:
+        votes = Counter(notes[i].midi for i in voters)
+        midi, most = max(votes.items(), key=lambda vote: vote[1], default=(None, 0))
+        return midi if most >= max(2, MAJORITY * len(voters)) else None
+
+    doubts, splits = {}, defaultdict(list)
+    for group, bar in zip(groups, placed):
+        for _, i in bar:
+            near = {notes[j].midi for j in partners[i] if abs(notes[j].midi - notes[i].midi) == 1}
+            for midi in near:
+                splits[group, min(midi, notes[i].midi)].append(i)
+            # With repeats a semitone below and others above, it is no choice between two.
+            if len(near) == 1:
+                doubts[i] = group, min(*near, notes[i].midi)
     midis = [note.midi for note in notes]
-    for (_, low), split in splits.items():
-        for i in split:
-            place = [i, *(j for j in partners[i] if notes[j].midi in (low, low + 1) and j not in between)]
-            tied = 2 * sum(notes[j].midi == low for j in place) == len(place)
-            deciders = split if tied else place
-            midi = write(notes[i], min(max(median(pitches[j] for j in deciders), low), low + 1))
-            rivals = [notes[j] for j in deciders if notes[j].midi != notes[i].midi and not (tied and j in place)]
-            own = in_chord(notes[i], notes[i].midi) and not any(in_chord(rival, notes[i].midi) for rival in rivals)
-            if (not clear[i] and not own and abs(pitches[i] - midi) < VARIATION
-                    and 2 * sum(notes[j].midi == midi for j in deciders) > len(deciders)):
-                midis[i] = midi
+    for i, others in distant.items():
+        own, place = notes[i].midi, [i, *partners[i]]
+        if clear[i] or majority([j for j in place if sure[j]]) == own:
+            continue
+        for voters in [j for j in (i, *others) if sure[j]], place, splits[doubts.get(i)]:
+            if (midi := majority(voters)) is not None:
+                rivals = [notes[j] for j in place if notes[j].midi == midi]
+                if not in_chord(notes[i], own) or any(in_chord(rival, own) for rival in rivals):
+                    midis[i] = midi
+                break
     return midis

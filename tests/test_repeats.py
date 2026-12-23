@@ -35,23 +35,20 @@ def changed(phrase, *changes):   # (bar, note, pitch), from 0
 
 
 def repeated(notes, starts):   # sung exactly as written
-    return repeated_bars(notes, [float(note.midi) for note in notes], starts)
-
-
-def nearest(note, pitch):
-    return round(pitch)
+    return repeated_bars(notes, [float(note.midi) for note in notes], starts)[0]
 
 
 def no_chord(note, midi):
     return False
 
 
-def settled(phrases, sung=None, clear=(), write=nearest, in_chord=no_chord):
-    """The changes, by index of the note; `sung` has the pitches measured that differ from the written ones."""
+def settled(phrases, unsure=(), clear=(), in_chord=no_chord):
+    """The changes, by index of the note."""
     notes = sing(*phrases)
-    pitches = [(sung or {}).get(i, float(note.midi)) for i, note in enumerate(notes)]
-    found = settle(notes, pitches, [i in clear for i in range(len(notes))],
-                   bars(4 * len(phrases)), repeated_bars(notes, pitches, bars(4 * len(phrases))), write, in_chord)
+    starts = bars(4 * len(phrases))
+    groups = repeated_bars(notes, [float(note.midi) for note in notes], starts)
+    found = settle(notes, [i not in unsure for i in range(len(notes))], [i in clear for i in range(len(notes))],
+                   starts, *groups, in_chord)
     return {i: midi for i, (note, midi) in enumerate(zip(notes, found)) if midi != note.midi}
 
 
@@ -91,7 +88,7 @@ def test_move_shows_in_the_measured_pitches_where_the_written_ones_hide_it():
     for i, note in enumerate(notes):
         note.midi += i >= 26 and i % 2 == 0
     assert notes[26].start == 16.0
-    groups = repeated_bars(notes, pitches, bars(12))
+    groups, _ = repeated_bars(notes, pitches, bars(12))
     assert not set(groups[:4]) & set(groups[8:])
 
 
@@ -128,24 +125,41 @@ def test_note_just_before_a_bar_belongs_to_it():
     assert groups[:4] == groups[8:]
 
 
-def test_repeats_decide_a_doubtful_note_together():
-    low = changed(PHRASE, (0, 3, 65))
-    assert settled([PHRASE, low, PHRASE], {3: 65.9, 19: 65.4, 35: 66.1}) == {19: 66}
+@pytest.mark.parametrize("wrong", [65, 64, 59, 71])
+def test_a_clear_majority_of_the_repeats_decides(wrong):
+    assert settled([PHRASE, changed(PHRASE, (0, 3, wrong)), PHRASE]) == {19: 66}
+
+
+def test_no_clear_majority_decides_nothing():
+    assert settled([PHRASE, changed(PHRASE, (0, 3, 64))]) == {}
+    two, three = changed(PHRASE, (0, 3, 64)), changed(PHRASE, (0, 3, 62))
+    assert settled([PHRASE, PHRASE, two, three]) == {}
+    assert settled([PHRASE, PHRASE, PHRASE, two, three]) == {51: 66, 67: 66}
+
+
+def test_unsure_notes_do_not_vote():
+    scoop = changed(PHRASE, (0, 3, 61))
+    assert settled([PHRASE, scoop, scoop, scoop, PHRASE], unsure=[19, 35, 51]) == {19: 66, 35: 66, 51: 66}
+    assert settled([PHRASE, scoop, scoop], unsure=[19, 35]) == {3: 61}
 
 
 def test_one_doubt_at_several_places_is_decided_once():
     # At the last note of the bar the repeats are split one to one, but not at the note before it.
     low, high, elsewhere = (changed(PHRASE, (0, 2, a), (0, 3, b)) for a, b in ((66, 66), (67, 67), (67, 62)))
-    sung = {2: 66.4, 3: 66.3, 18: 67.0, 19: 66.7, 34: 67.0}
-    assert settled([low, high, elsewhere], sung) == {2: 67, 3: 67}
-    assert settled([changed(low, (0, 2, 69)), changed(high, (0, 2, 69)), changed(elsewhere, (0, 2, 69))],
-                   {3: 66.3, 19: 66.7}) == {}
+    assert settled([low, high, elsewhere]) == {2: 67, 3: 67}
+    assert settled([changed(low, (0, 2, 69)), changed(high, (0, 2, 69)), changed(elsewhere, (0, 2, 69))]) == {}
+
+
+def test_a_note_elsewhere_in_the_bar_is_no_vote():
+    # The third note is 66 in all of them, so nobody doubts it there.
+    low, high = (changed(PHRASE, (0, 2, 66), (0, 3, last)) for last in (66, 67))
+    assert settled([low, high]) == {}
 
 
 def test_own_place_decides_before_the_others():
     # G at the third note and the last of two repeats, but two of three have F# at the last.
     a, b, c = (changed(PHRASE, (0, 2, x), (0, 3, y)) for x, y in ((67, 67), (67, 66), (66, 66)))
-    assert settled([a, b, c], {3: 67.4, 19: 66.0, 35: 66.4, 2: 67.4, 18: 67.4, 34: 66.9}) == {3: 66, 34: 67}
+    assert settled([a, b, c]) == {3: 66, 34: 67}
 
 
 def test_note_of_its_own_chord_is_not_outvoted_under_other_chords():
@@ -154,26 +168,6 @@ def test_note_of_its_own_chord_is_not_outvoted_under_other_chords():
     assert settled([PHRASE, low, PHRASE], in_chord=first) == {}
     assert settled([PHRASE, low, PHRASE], in_chord=lambda note, midi: midi == 65) == {19: 66}
     assert settled([PHRASE, low, PHRASE], in_chord=lambda note, midi: midi == 66) == {19: 66}
-
-
-def test_two_that_disagree_decide_nothing():
-    assert settled([PHRASE, changed(PHRASE, (0, 3, 65))], {3: 65.9, 19: 65.4}) == {}
-
-
-def test_written_and_measured_pitches_must_agree():
-    low = changed(PHRASE, (0, 3, 65))
-    assert settled([PHRASE, low, PHRASE], {3: 65.51, 19: 64.6, 35: 65.52}) == {19: 66}
-    assert settled([PHRASE, low, PHRASE], {3: 65.4, 19: 64.6, 35: 65.4}) == {}
-
-
-def test_two_semitones_are_variation():
-    assert settled([PHRASE, changed(PHRASE, (0, 3, 64)), PHRASE]) == {}
-
-
-def test_note_sung_nearer_to_two_semitones_away_is_variation():
-    low = changed(PHRASE, (0, 3, 65))
-    assert settled([PHRASE, low, PHRASE], {19: 64.6}) == {19: 66}
-    assert settled([PHRASE, low, PHRASE], {19: 64.4}) == {}
 
 
 def test_note_between_two_others_is_left_alone():
@@ -187,20 +181,47 @@ def test_clearly_sung_note_stays():
     assert settled([PHRASE, low, PHRASE], clear=[19]) == {}
 
 
-def test_each_note_is_written_to_fit_its_own_chord():
-    low = changed(PHRASE, (0, 3, 65))
-    notes = sing(PHRASE, low, PHRASE)
-    assert settled([PHRASE, low, PHRASE], write=lambda note, pitch: 65 if note is notes[19] else 66) == {19: 66}
-    assert settled([PHRASE, low, PHRASE], write=lambda note, pitch: 65 if note == notes[19] else 66) == {}
+# Five notes in each bar; the second bar repeats the first.
+RIFF = [[(1, 71), (1.5, 71), (2.5, 67), (3, 69), (4, 64)]] * 2 + [[(1, 72), (2, 74), (3, 76), (3.5, 74), (4, 72)], [(1, 79)]]
+
+
+def test_a_phrase_that_repeats_itself_votes_together():
+    low = changed(RIFF, (0, 4, 62))
+    assert settled([low, RIFF]) == {4: 64}
+    assert settled([low, RIFF, OTHER, OTHER]) == {4: 64}
+
+
+def test_an_ending_that_its_own_repeats_agree_on_stays():
+    # Three like bars, of which the first always ends lower. The other two would outvote it.
+    riff = [RIFF[0]] * 3 + [RIFF[3]]
+    ending = changed(riff, (0, 4, 62))
+    assert settled([ending, ending]) == {}
+    assert settled([ending, riff]) == {4: 64}
+
+
+def test_a_like_bar_of_a_later_phrase_does_not_vote():
+    first, later = [RIFF[0], *OTHER[1:]], [*OTHER[:3], RIFF[0]]
+    notes = sing(first, first, OTHER, OTHER, later, later)
+    groups, wider = repeated_bars(notes, [float(note.midi) for note in notes], bars(24))
+    for found in groups, wider:
+        assert found[0] == found[4] != found[19] == found[23]
+
+
+def test_a_bar_that_follows_a_semitone_higher_does_not_join():
+    phrase = [RIFF[0], *shifted([RIFF[0]], 1), *OTHER[2:]]
+    notes = sing(phrase, phrase)
+    groups, wider = repeated_bars(notes, [float(note.midi) for note in notes], bars(8))
+    assert groups == wider and groups[:4] == groups[4:]
+    assert groups[0] != groups[1]
 
 
 def test_no_bars_or_notes_change_nothing():
-    assert repeated([], []) == []
-    assert settle(sing(PHRASE), [60.0] * 16, [False] * 16, [], [], nearest, no_chord) == [n.midi for n in sing(PHRASE)]
-    assert settle([], [], [], bars(8), repeated([], bars(8)), nearest, no_chord) == []
+    assert repeated_bars([], [], []) == ([], [])
+    assert settle(sing(PHRASE), [True] * 16, [False] * 16, [], [], [], no_chord) == [n.midi for n in sing(PHRASE)]
+    assert settle([], [], [], bars(8), *repeated_bars([], [], bars(8)), no_chord) == []
 
 
 def test_notes_outside_the_bars_are_left_alone():
     notes = sing(PHRASE, PHRASE, PHRASE)
-    assert settle(notes, [60.0] * 48, [False] * 48, bars(2), repeated(notes, bars(2)), nearest, no_chord) == [
-        n.midi for n in notes]
+    alone = list(range(2))
+    assert settle(notes, [True] * 48, [False] * 48, bars(2), alone, alone, no_chord) == [n.midi for n in notes]
