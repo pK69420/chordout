@@ -139,6 +139,12 @@ def _bars(song: Song) -> list[tuple[int, int]]:
     return list(zip(starts, [*starts[1:], len(song.beats)]))
 
 
+def has_pickup(song: Song) -> bool:
+    """Whether the first bar is short, which LilyPond doesn't count as bar 1."""
+    lengths = [after - first for first, after in _bars(song)]
+    return len(lengths) > 1 and lengths[0] < lengths[1]
+
+
 def melody_bars(song: Song, unit: int = 1) -> list[str]:
     notes = quantise(song.notes, song.beats, unit)
     # The song as one row of (start, end, midi or None for a rest).
@@ -189,7 +195,7 @@ def chord_bars(song: Song) -> list[str]:
 
 def to_lilypond(song: Song, unit: int = 1) -> str:
     lengths = [after - first for first, after in _bars(song)]
-    pickup = len(lengths) > 1 and lengths[0] < lengths[1]
+    pickup = has_pickup(song)
     melody = []
     beats = 0
     for i, bar in enumerate(melody_bars(song, unit)):

@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>{{title}}</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #f7f9f9; --ink: #16211f; --quiet: #556461; --line: #a9b7b3;
+  --picked: #d9ebe6; --now: #0d6456; --on-now: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #18201f; --ink: #e4ebe9; --quiet: #9fb0ab; --line: #566661;
+    --picked: #263f39; --now: #86d9c6; --on-now: #0c1d19;
+  }
+  .pages img { filter: invert(.9); }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { scroll-padding-top: 5rem; }
+body {
+  margin: 0 auto; padding: 1.75rem clamp(.75rem, 3vw, 2.5rem) 4rem; max-width: 76rem;
+  background: var(--page); color: var(--ink);
+  font: 1rem/1.4 "Avenir Next", Avenir, system-ui, sans-serif;
+}
+h1 { margin: 0; font-size: 1.75rem; line-height: 1.25; font-weight: 600; overflow-wrap: anywhere; }
+h2 { margin: 2.5rem 0 .75rem; font-size: 1.15rem; font-weight: 600; }
+p { margin: .25rem 0; max-width: 70ch; color: var(--quiet); }
+.facts { display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+
+.controls {
+  position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center;
+  gap: .5rem 1.25rem; margin: .75rem 0 1rem; padding: .6rem 0;
+  background: var(--page); border-bottom: 1px solid var(--line);
+}
+button, input { font: inherit; color: inherit; accent-color: var(--now); }
+button { cursor: pointer; }
+.controls button, .choice {
+  min-height: 2.5rem; border: 1px solid var(--line); border-radius: .4rem; background: none;
+}
+.controls button { padding: 0 1rem; }
+.controls #play {
+  min-width: 5.5rem; font-weight: 600;
+  background: var(--now); border-color: var(--now); color: var(--on-now);
+}
+label { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.5rem; cursor: pointer; }
+.choice { display: inline-flex; align-items: center; gap: 0 1rem; padding: 0 .8rem; }
+#version-label { color: var(--quiet); }
+.parts { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
+.section { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; min-height: 2.5rem; font-weight: 600; }
+:focus-visible { outline: 3px solid var(--now); outline-offset: 2px; }
+
+/* Bars run on like a chord chart, divided by bar lines. */
+.bars { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: .6rem; margin-top: 1rem; padding-left: 1px; }
+.bar {
+  position: relative; min-width: 0; padding: .3rem .8rem .5rem;
+  display: flex; flex-direction: column; text-align: left;
+  background: none; border: 0; border-left: 1px solid var(--line); border-right: 1px solid var(--line);
+  margin-left: -1px;
+}
+.bar:hover { box-shadow: inset 0 -2px var(--line); }
+.bar:focus-visible { z-index: 1; outline-offset: -1px; }
+.bar[aria-pressed="true"] { background: var(--picked); }
+/* The section's ends look like repeat signs. */
+.bar.from { border-left: 5px double var(--now); }
+.bar.to { border-right: 5px double var(--now); }
+.bar.now { background: var(--now); color: var(--on-now); }
+.number { font-size: .78rem; color: var(--quiet); }
+.bar.now .number { color: inherit; }
+.beats { display: flex; flex-wrap: wrap; width: 100%; font-size: 1.2rem; font-weight: 600; line-height: 1.35; }
+.beats > * { flex: 1 1 0; min-width: min-content; padding-right: .3em; }
+.dot { font-weight: 400; opacity: .55; }
+.notes { min-height: 1.4em; font-size: .92rem; overflow-wrap: anywhere; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.pages img { display: block; width: 100%; max-width: 56rem; margin: 0 auto 1rem; background: #fff; }
+
+@media (max-width: 48rem) {
+  html { scroll-padding-top: 11rem; }
+  #version-label { display: none; }
+  .bars { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .controls { gap: .25rem 1rem; }
+  .bar { padding-inline: .5rem; }
+  .beats { font-size: 1.05rem; }
+}
+</style>
+</head>
+<body>
+<h1>{{title}}</h1>
+<p class="facts"><span>Key: {{key}} (estimated)</span>{{tempo}}</p>
+
+<form class="controls" autocomplete="off">
+  <button type="button" id="play" aria-keyshortcuts="P">Play</button>
+  <div class="choice" id="versions" role="radiogroup" aria-labelledby="version-label">
+    <span id="version-label">Version</span>
+    <label><input type="radio" name="version" value="simple" checked>Simple</label>
+    <label><input type="radio" name="version" value="detailed">Detailed</label>
+  </div>
+  <span class="parts">
+    <label><input type="checkbox" id="loop">Loop</label>
+    <label id="melody-label"><input type="checkbox" id="melody" checked>Melody</label>
+    <label><input type="checkbox" id="chords" checked>Chords</label>
+  </span>
+  <span class="section">
+    <span id="picked" role="status"></span>
+    <button type="button" id="whole">Whole song</button>
+  </span>
+</form>
+
+<main>
+<p id="help"></p>
+<div class="bars" id="bars"></div>
+{{sheets}}
+</main>
+
+<script type="application/json" id="data">{{data}}</script>
+<script>
+"use strict";
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const $ = id => document.getElementById(id);
+const CELLS = DATA.simple.cells;
+const AHEAD = 1.5;     // seconds of sound queued, so a slowed-down background tab stays in time
+const PARTS = ["melody", "chords"];
+// Strength of each harmonic of the piano-like tone, and how loud each part is.
+const HARMONICS = [1, .4, .18, .07];
+const LEVEL = { melody: .3, chords: .1 };
+
+let version = "simple";
+let first = null, last = null;   // the picked cells, in click order; none means the whole song
+let audio = null;                // the AudioContext and each part's mute
+let run = null;                  // what is playing
+
+/* The bars */
+
+const nameOf = i => i + DATA.first ? `${i + DATA.first}` : "Pickup";
+const unitName = i => i + DATA.first ? `${DATA.unit} ${i + DATA.first}` : "pickup";
+const capital = text => text[0].toUpperCase() + text.slice(1);
+
+function add(parent, tag, className, text) {
+  const element = parent.appendChild(document.createElement(tag));
+  element.className = className;
+  element.textContent = text;
+  return element;
+}
+
+const bars = CELLS.map((cell, i) => {
+  const bar = add($("bars"), "button", "bar", "");
+  bar.type = "button";
+  const number = add(bar, "span", "number", nameOf(i));
+  if (i + DATA.first) number.prepend(add(number, "span", "unseen", capital(DATA.unit) + " "));
+  const beats = add(bar, "span", "beats", "");
+  for (const token of cell.chords.split(" ")) {
+    if (token === ".") add(beats, "span", "dot", "·").setAttribute("aria-hidden", "true");
+    else add(beats, "span", "", token + " ");
+  }
+  add(bar, "span", "notes", "");
+  bar.addEventListener("click", () => pick(i));
+  return bar;
+});
+
+function pick(i) {
+  stop();
+  if (i === null) first = last = null;
+  else if (first !== null && last === null) last = i;
+  else [first, last] = [i, null];
+  showSection();
+}
+
+function section() {
+  if (first === null) return null;
+  return last === null ? [first, first] : [Math.min(first, last), Math.max(first, last)];
+}
+
+function showSection() {
+  const picked = section();
+  bars.forEach((bar, i) => {
+    bar.setAttribute("aria-pressed", picked !== null && i >= picked[0] && i <= picked[1]);
+    bar.classList.toggle("from", picked !== null && i === picked[0]);
+    bar.classList.toggle("to", picked !== null && i === picked[1]);
+  });
+  $("whole").hidden = picked === null;
+  let text = "Whole song";
+  if (picked) {
+    const [from, to] = picked;
+    if (from === to) text = capital(unitName(from));
+    else if (from + DATA.first === 0) text = `Pickup to ${unitName(to)}`;
+    else text = `${capital(DATA.unit)}s ${nameOf(from)}–${nameOf(to)}`;
+    if (last === null) text += `. Now click the last ${DATA.unit}.`;
+  }
+  $("picked").textContent = text;
+}
+
+function showVersion() {
+  DATA[version].cells.forEach((cell, i) => {
+    bars[i].querySelector(".notes").textContent = cell.notes;
+  });
+  const sheets = [...document.querySelectorAll(".pages")];
+  for (const sheet of sheets) sheet.hidden = sheets.length > 1 && sheet.dataset.version !== version;
+}
+
+/* Sound */
+
+function openAudio() {
+  const context = new AudioContext();
+  const out = context.createDynamicsCompressor();
+  out.connect(context.destination);
+  audio = { context };
+  for (const part of PARTS) {
+    audio[part] = context.createGain();
+    audio[part].gain.value = $(part).checked ? 1 : 0;
+    audio[part].connect(out);
+  }
+}
+
+/** One note from `start` to `end`, in seconds on the audio clock. */
+function sound(part, midi, start, end) {
+  const { context } = audio;
+  const begin = Math.max(start, context.currentTime);
+  if (end - begin < .03) return;     // nothing worth hearing is left of it
+  const gain = context.createGain();
+  gain.connect(audio[part]);
+  gain.gain.setValueAtTime(0, begin);
+  gain.gain.linearRampToValueAtTime(LEVEL[part], begin + .005);
+  gain.gain.setValueAtTime(LEVEL[part], end);
+  gain.gain.linearRampToValueAtTime(0, end + .06);
+  const tones = HARMONICS.map((strength, i) => {
+    const tone = context.createOscillator();
+    const fade = context.createGain();
+    tone.frequency.value = 440 * 2 ** ((midi - 69) / 12) * (i + 1);
+    // Low notes ring longer, and high harmonics fade first.
+    const ring = 1.4 * 2 ** ((60 - midi) / 24) / (1 + .7 * i);
+    fade.gain.setValueAtTime(strength, begin);
+    fade.gain.setTargetAtTime(0, begin, ring);
+    tone.connect(fade).connect(gain);
+    tone.start(begin);
+    tone.stop(end + .07);
+    return tone;
+  });
+  const voice = { part, begin, gain, tones };
+  run.voices.add(voice);
+  tones[0].onended = () => { run?.voices.delete(voice); gain.disconnect(); };
+}
+
+/** Silence the voices that `which` accepts: sounding ones fade in 15 ms, queued ones never start. */
+function silence(which) {
+  const now = audio.context.currentTime;
+  for (const voice of run.voices) {
+    if (!which(voice)) continue;
+    run.voices.delete(voice);
+    if (voice.begin > now) { voice.gain.disconnect(); continue; }
+    const level = voice.gain.gain.value;
+    voice.gain.gain.cancelScheduledValues(now);
+    voice.gain.gain.setValueAtTime(level, now);
+    voice.gain.gain.linearRampToValueAtTime(0, now + .015);
+    for (const tone of voice.tones) tone.stop(now + .02);
+  }
+}
+
+/* Playing. A "pass" is one time through the section. */
+
+const passStart = pass => run.at + pass * (run.to - run.from);
+const passAt = time => Math.max(0, Math.floor((time - run.at) / (run.to - run.from)));
+
+function eventsOf(part) {
+  const { from, to } = run;
+  return DATA[version].events
+    .filter(e => e.part === part && e.start < to && (part === "melody" ? e.start >= from : e.end > from))
+    .map(e => ({ midi: e.midi, start: Math.max(e.start, from), end: Math.min(e.end, to) }));
+}
+
+function play() {
+  const { events } = DATA[version];
+  const picked = section();
+  let from, to;
+  if (picked) [from, to] = [CELLS[picked[0]].start, CELLS[picked[1]].end];
+  else {
+    // Sung notes may begin before the first bar and end after the last.
+    const all = [...CELLS, ...events];
+    from = all.reduce((time, e) => Math.min(time, e.start), Infinity);
+    to = all.reduce((time, e) => Math.max(time, e.end), -Infinity);
+  }
+  if (!(to > from)) return;
+  if (!audio) openAudio();
+  audio.context.resume();
+  run = { from, to, at: audio.context.currentTime + .08, lastPass: 0, voices: new Set(), queues: {}, cell: -1 };
+  for (const part of PARTS) run.queues[part] = { events: eventsOf(part), pass: 0, next: 0 };
+  run.follow = isSeen($("bars"));
+  run.timer = setInterval(queue, 100);
+  queue();
+  $("play").textContent = "Stop";
+  run.frame = requestAnimationFrame(showPosition);
+}
+
+function stop() {
+  if (!run) return;
+  silence(() => true);
+  clearInterval(run.timer);
+  cancelAnimationFrame(run.frame);
+  bars[run.cell]?.classList.remove("now");
+  bars[run.cell]?.removeAttribute("aria-current");
+  run = null;
+  $("play").textContent = "Play";
+}
+
+function queue() {
+  const until = audio.context.currentTime + AHEAD;
+  for (const part of PARTS) {
+    const q = run.queues[part];
+    for (;;) {
+      const shift = passStart(q.pass) - run.from;
+      while (q.next < q.events.length && q.events[q.next].start + shift < until) {
+        const { midi, start, end } = q.events[q.next++];
+        sound(part, midi, start + shift, end + shift);
+      }
+      if (q.next < q.events.length || !$("loop").checked || passStart(q.pass + 1) >= until) break;
+      q.pass++;
+      q.next = 0;
+      run.lastPass = Math.max(run.lastPass, q.pass);
+    }
+  }
+  if (audio.context.currentTime >= passStart(run.lastPass + 1) + .07) stop();
+}
+
+/** Loop was switched off: finish this pass, and drop what is queued of the next. */
+function endLoop() {
+  const pass = passAt(audio.context.currentTime);
+  silence(voice => voice.begin >= passStart(pass + 1) - 1e-6);
+  for (const q of Object.values(run.queues)) {
+    if (q.pass > pass) [q.pass, q.next] = [pass, q.events.length];
+  }
+  run.lastPass = pass;
+}
+
+/** Carry on from here with the other melody. A note already under way is struck again. */
+function swapMelody() {
+  const now = audio.context.currentTime;
+  const pass = passAt(now);
+  const events = eventsOf("melody");
+  const position = now - passStart(pass) + run.from;
+  const next = events.findIndex(e => e.end > position);
+  silence(voice => voice.part === "melody");
+  run.queues.melody = { events, pass, next: next < 0 ? events.length : next };
+  queue();
+}
+
+function isSeen(element) {
+  const box = element.getBoundingClientRect();
+  return box.bottom > document.querySelector(".controls").offsetHeight && box.top < innerHeight;
+}
+
+function showPosition() {
+  run.frame = requestAnimationFrame(showPosition);
+  // What is heard now left the audio clock a little earlier, above all on wireless headphones.
+  const heard = Math.max(run.at, audio.context.currentTime - (audio.context.outputLatency || 0));
+  const pass = Math.min(passAt(heard), run.lastPass);
+  const position = heard - passStart(pass) + run.from;
+  const cell = CELLS.findLastIndex(c => c.start <= position + 1e-6);
+  if (cell === run.cell) return;
+  // Someone who has scrolled away, to the sheet music for example, is left there.
+  const follow = run.cell < 0 ? run.follow : isSeen(bars[run.cell]);
+  bars[run.cell]?.classList.remove("now");
+  bars[run.cell]?.removeAttribute("aria-current");
+  run.cell = cell;
+  if (cell < 0) return;
+  bars[cell].classList.add("now");
+  bars[cell].setAttribute("aria-current", "true");
+  if (!follow) return;
+  // Turn the page while the row after this one is still out of view.
+  const box = bars[cell].getBoundingClientRect();
+  const top = document.querySelector(".controls").offsetHeight + 8;
+  if (box.top < top || box.bottom + box.height > innerHeight) scrollBy(0, box.top - top);
+}
+
+/* Controls */
+
+const toggle = () => run ? stop() : play();
+$("play").addEventListener("click", toggle);
+$("whole").addEventListener("click", () => { pick(null); $("play").focus(); });
+$("loop").addEventListener("change", () => { if (run && !$("loop").checked) endLoop(); });
+for (const part of PARTS) {
+  $(part).addEventListener("change", () => {
+    audio?.[part].gain.setTargetAtTime($(part).checked ? 1 : 0, audio.context.currentTime, .01);
+  });
+}
+for (const radio of document.getElementsByName("version")) {
+  radio.addEventListener("change", () => {
+    version = radio.value;
+    showVersion();
+    if (run) swapMelody();
+  });
+}
+document.addEventListener("keydown", event => {
+  // By place on the keyboard, so it also works with a Thai layout.
+  if (event.code !== "KeyP" || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+  event.preventDefault();
+  toggle();
+});
+
+const hasEvents = (name, part) => DATA[name]?.events.some(e => !part || e.part === part);
+const sung = hasEvents("simple", "melody") || hasEvents("detailed", "melody");
+$("versions").hidden = !DATA.detailed;
+$("melody-label").hidden = !sung;
+for (const notes of document.querySelectorAll(".notes")) notes.hidden = !sung;
+$("play").disabled = !hasEvents("simple") && !hasEvents("detailed");
+$("help").textContent = CELLS.length
+  ? `Click a first and a last ${DATA.unit} to pick a section. Press P to play or stop.`
+  : "No chords were found in this song.";
+showSection();
+showVersion();
+</script>
+</body>
+</html>

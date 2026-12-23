@@ -7,6 +7,7 @@ import shutil
 import sys
 import tempfile
 import warnings
+import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict, replace
@@ -20,6 +21,7 @@ from chordout import models
 from chordout.lily import EIGHTH, engrave, to_lilypond
 from chordout.melody import has_singing, simplify, transcribe, write_midi
 from chordout.names import chord_pitches, estimate_key
+from chordout.player import player_html
 from chordout.sheet import even_bars, even_beats, has_bars, render_sheet
 from chordout.song import Chord, Song
 
@@ -133,12 +135,25 @@ def save(
             write_midi(song.notes, song.tempo, out / "melody-detailed.mid")
         soundfile.write(out / "vocals.wav", vocals.T, sr)
         soundfile.write(out / "instrumental.wav", instrumental.T, sr)
+        pages = {}
         if has_bars(song):
             scripts = {"sheet": to_lilypond(simple, EIGHTH)}
             if song.notes:
                 scripts["sheet-detailed"] = to_lilypond(song)
-            _engrave_all(scripts, out)
+            pages = _engrave_all(scripts, out)
+        page = player_html(simple, pages.get("sheet", []), song if song.notes else None,
+                           pages.get("sheet-detailed"))
+        (out / "player.html").write_text(page, encoding="utf-8")
         out.rename(folder)
+
+
+def _open_player(player: Path) -> None:
+    try:
+        opened = webbrowser.open(player.resolve().as_uri())
+    except (webbrowser.Error, OSError):
+        opened = False
+    if not opened:
+        _say(f"Open this file in your browser: {player}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -166,4 +181,5 @@ def main(argv: list[str] | None = None) -> int:
         print(f"chordout: {error}", file=sys.stderr)
         return 1
     _say(f"Done: {folder}")
+    _open_player(folder / "player.html")
     return 0

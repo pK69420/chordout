@@ -37,10 +37,11 @@ Creates a folder `My Song/` beside the MP3 **(call)**:
 
 | File | Contents |
 |---|---|
-| `chords.txt` | the chord sheet |
-| `melody.mid` | the sung melody |
+| `chords.txt` | the chord sheet, with the simple melody |
+| `melody.mid`, `melody-detailed.mid` | the sung melody, simple and detailed |
 | `vocals.wav`, `instrumental.wav` | the isolated voice, and everything else |
-| `sheet.ly`, `sheet.pdf` | the LilyPond script, which can be corrected by hand, and the printed sheet music |
+| `sheet.ly`, `sheet.pdf` | the LilyPond script, which can be corrected by hand, and the printed sheet music, with the simple melody |
+| `sheet-detailed.ly`, `sheet-detailed.pdf` | the same with the detailed melody |
 | `player.html` | the app; it opens in the browser when the command finishes |
 | `song.json` | the same results as data, for later features |
 
@@ -57,7 +58,7 @@ Each dot is a beat on which the chord continues. The voice line lists each bar's
 `player.html`:
 
     My Song      Key: C (estimated)   Tempo: 92
-    [> Play]  [x] Loop   [x] Melody   [x] Chords     Bars 2-3
+    [Play]  Version (o) Simple ( ) Detailed  [ ] Loop  [x] Melody  [x] Chords   Bars 2-3 [Whole song]
 
     | Am9        |#Cmaj7      #|#Fmaj7 G7    #| C          |
     | E4 G4 A4   |#B4 G4      #|#A4 C5       #| B4         |
@@ -65,7 +66,9 @@ Each dot is a beat on which the chord continues. The voice line lists each bar's
 
     (sheet music below)
 
-With nothing picked, Play covers the whole song. The bar being played is highlighted.
+With nothing picked, Play covers the whole song. The bar being played is highlighted. Picking bars stops the sound.
+
+**Simple and detailed (user request).** The detailed melody is every note heard. The simple one leaves out short stray leaps and folds quick slides into the held note beside them; its sheet rounds to eighth notes. The switch opens on Simple and changes the notes under the bars, the melody sound and the sheet music together, also while playing. A song without singing has no switch.
 
 ## Approaches considered
 
@@ -93,41 +96,44 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
 
 ## How it works
 
-    MP3 -> chord model (full mix) ------> chords --+
-        -> beat model ------------------> bars ----+-> sheet, JSON
-        -> separation -> voice -> pitch -> notes --+-> MIDI
-                                                   +-> LilyPond script -> PDF
-                                                   +-> player page
+    MP3 -> separation -> no voice -> chord model -> chords --+-> key
+                      -> voice -> pitch -> notes ------------+-> sheet, JSON
+        -> beat model -> evened beats and bars --------------+-> MIDI
+                                                             +-> LilyPond script -> PDF
+                                                             +-> player page
 
 **Technology (call):** Python 3.12, managed with `uv`, on the user's Apple Silicon Mac.
 
-1. **Chords:** `lv-chordia`, `submission` vocabulary. It includes maj7, m7, 7, 9, maj9, m9, 11, 13, sus, dim, aug and common slash chords. It has no 6th chords or m11. It is given the original mix, because that is the documented use. Try the voice-free version during the accuracy check and keep whichever is better.
-2. **Beats and bars:** `beat-this`, which returns beats and downbeats in seconds. Tempo is 60 / median beat gap.
+1. **Chords:** `lv-chordia`, `submission` vocabulary. It includes maj7, m7, 7, 9, maj9, m9, 11, 13, sus, dim, aug and common slash chords. It has no 6th chords or m11. It is given the audio without the voice, which read better than the full mix in the accuracy check.
+2. **Beats and bars:** `beat-this`, which returns beats and downbeats in seconds. Where the model mixed two beat levels, long gaps are split so the beats are even, but never faster than 140 BPM. Two half bars in a row become one bar. Tempo is 60 / median beat gap.
 3. **Separation:** `demucs`, default `htdemucs` model. The instrumental is the sum of the non-vocal stems.
 4. **Vocal to MIDI (our code):**
    - `librosa.pyin` on the voice gives pitch and voiced/unvoiced per frame.
    - Smooth out vibrato and slides, round to semitones, split when the pitch changes or the voice stops, and drop very short notes.
    - Write MIDI with `pretty_midi`, which `lv-chordia` already installs.
    - Repeated notes sung on one pitch without a gap will merge into one. Accept this and state it as a known limit.
-5. **Key:** correlate the song's average chroma with major and minor key profiles. Used for the header and to choose sharps or flats (Bb rather than A#).
+5. **Key:** correlate how long each note sounds in the recognised chords with major and minor key profiles. Used for the header and to choose sharps or flats (Bb rather than A#).
 6. **Layout (our code):** snap chord changes to the nearest beat. If two land on one beat, keep the one lasting longer. Translate labels such as `A:min9` to `Am9`, and slash degrees such as `C:maj/3` to `C/E`. No chord prints as `N.C.`.
 7. **Sheet music:** LilyPond 2.26, installed with `brew install lilypond`. (The PyPI package is an old Intel-only build.)
    - Our code writes the script and LilyPond draws it.
    - Note timings are rounded to the nearest quarter of a beat (a sixteenth note), with ties across bar lines.
    - Each bar's time signature comes from its detected beat count. A short first bar is a pickup.
+   - A bar without notes prints one slash per beat, to show where the chords change.
+   - The simple sheet rounds to eighth notes instead.
    - Low voices use the treble clef that sounds an octave down.
    - Known limits: triplets and swing come out as the nearest sixteenths, and 6/8 songs may be written in another time signature.
-8. **Player:** one HTML page holding the song data, the drawn sheet music and the playback code. Chords play as block chords with a bass note, the melody as single notes. It never uses the network.
+8. **Player:** one HTML page holding the song data, the drawn sheet music and the playback code. Chords play as block chords with a bass note, the melody as single notes. It holds both versions of the melody. It never uses the network.
 
 ## When things go wrong
 
 - File missing, or not readable as audio: one-line error, nonzero exit, nothing written.
 - Output folder already exists: stop and say so, since the user may have corrected the sheet by hand.
 - A failure part-way: write results only after every step succeeds.
-- No singing found: leave out the Voice line and the MIDI file, and say so.
+- No singing found: leave out the Voice line, the MIDI files and the detailed sheet, and say so.
 - No usable bars found: lay chords out by timestamp instead, and say so. Skip the sheet music; the player's sections are then chords instead of bars.
 - LilyPond not installed: stop before the slow steps and give the install command.
-- LilyPond fails on a song: the one exception to all-or-nothing. Keep every other file and `sheet.ly`, and say the PDF is missing.
+- LilyPond fails on a song: the one exception to all-or-nothing. Keep every other file and `sheet.ly`, and say the PDF is missing. If only one version's sheet was drawn, the player shows it for both, with a note.
+- The browser can't be opened: print the path of the player.
 
 ## Checking it
 

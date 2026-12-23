@@ -1,4 +1,6 @@
+import base64
 import json
+import webbrowser
 from pathlib import Path
 
 import numpy as np
@@ -18,6 +20,13 @@ def small_song(title, notes):
 
 def stems(seed=0):   # vocals and instrumental, one second of stereo noise each
     return np.random.default_rng(seed).normal(0, .1, (2, 2, 44100)).astype("float32")
+
+
+@pytest.fixture(autouse=True)
+def opened(monkeypatch):        # what the browser was asked to open; never a real browser
+    urls = []
+    monkeypatch.setattr(cli.webbrowser, "open", lambda url: urls.append(url) or True)
+    return urls
 
 
 @pytest.fixture(autouse=True)
@@ -92,7 +101,42 @@ def test_all_files_written(mp3):
     assert {p.name for p in (mp3.parent / "เพลง v1.2").iterdir()} == {
         "chords.txt", "song.json", "melody.mid", "melody-detailed.mid",
         "sheet.ly", "sheet.pdf", "sheet-detailed.ly", "sheet-detailed.pdf",
-        "vocals.wav", "instrumental.wav"}
+        "vocals.wav", "instrumental.wav", "player.html"}
+
+
+def test_opens_the_finished_player(mp3, monkeypatch):
+    monkeypatch.chdir(mp3.parent)
+    player = mp3.parent / "เพลง v1.2" / "player.html"
+    urls = []
+    monkeypatch.setattr(cli.webbrowser, "open", lambda url: urls.append((url, player.is_file())) or True)
+    assert main([mp3.name]) == 0
+    assert urls == [(player.resolve().as_uri(), True)]
+
+
+@pytest.mark.parametrize("error", [None, webbrowser.Error, OSError])
+def test_browser_that_does_not_open_is_not_a_failure(mp3, monkeypatch, capsys, error):
+    def fail(url):
+        if error:
+            raise error
+        return False
+    monkeypatch.setattr(cli.webbrowser, "open", fail)
+    assert main([str(mp3)]) == 0
+    assert str(mp3.parent / "เพลง v1.2" / "player.html") in capsys.readouterr().out
+
+
+def test_player_has_both_versions_and_their_sheets(mp3_with_scoop, monkeypatch):
+    def draw(ly, folder, name="sheet"):
+        fake_engrave(ly, folder, name)
+        return [f"<svg>{name}</svg>"]
+    monkeypatch.setattr(cli, "engrave", draw)
+    main([str(mp3_with_scoop)])
+    page = (mp3_with_scoop.parent / "เพลง v1.2" / "player.html").read_text(encoding="utf-8")
+    data = json.loads(page.partition('id="data">')[2].partition("</script>")[0])
+    assert [e["midi"] for e in data["simple"]["events"] if e["part"] == "melody"] == [60]
+    assert [e["midi"] for e in data["detailed"]["events"] if e["part"] == "melody"] == [59, 60]
+    images = [page.index(base64.b64encode(f"<svg>{name}</svg>".encode()).decode())
+              for name in ("sheet", "sheet-detailed")]
+    assert images == sorted(images)
 
 
 def test_simple_and_detailed_melody_in_their_files(mp3_with_scoop):
@@ -133,7 +177,10 @@ def test_separated_audio_is_stereo_and_not_swapped(mp3):
 def test_no_singing_skips_midi_and_says_so(mp3_without_notes, capsys):
     main([str(mp3_without_notes)])
     assert {p.name for p in (mp3_without_notes.parent / "เพลง v1.2").iterdir()} == {
-        "chords.txt", "song.json", "sheet.ly", "sheet.pdf", "vocals.wav", "instrumental.wav"}
+        "chords.txt", "song.json", "sheet.ly", "sheet.pdf", "vocals.wav", "instrumental.wav",
+        "player.html"}
+    page = (mp3_without_notes.parent / "เพลง v1.2" / "player.html").read_text(encoding="utf-8")
+    assert '"detailed": null' in page
     assert "No singing found" in capsys.readouterr().out
 
 
@@ -143,12 +190,13 @@ def test_relative_path(mp3, monkeypatch):
     assert (mp3.parent / "เพลง v1.2" / "chords.txt").is_file()
 
 
-def test_existing_folder_is_untouched(mp3, capsys):
+def test_existing_folder_is_untouched(mp3, capsys, opened):
     folder = mp3.parent / "เพลง v1.2"
     folder.mkdir()
     (folder / "chords.txt").write_text("my edits")
     assert main([str(mp3)]) == 1
     assert (folder / "chords.txt").read_text() == "my edits"
+    assert not opened
     assert "already exists" in capsys.readouterr().err
 
 

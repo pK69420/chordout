@@ -1,8 +1,8 @@
 # chordout
 
 Turns a song into a bar-by-bar chord sheet with detailed chords such as Cmaj7 and Am9.
-It also writes down the sung melody, prints both as sheet music, and separates the voice from
-the instruments.
+It also writes down the sung melody, prints both as sheet music, separates the voice from the instruments, and makes
+a page that plays any section of the song on a simple piano sound.
 
 It runs on Apple Silicon Macs. Your audio stays on the Mac. The first run downloads two models.
 After that it works offline. When online, it checks huggingface.co for a newer voice model.
@@ -18,10 +18,11 @@ You need [uv](https://docs.astral.sh/uv/) and [Homebrew](https://brew.sh/).
 
     uv run chordout "My Song.mp3"
 
-This creates a folder `My Song/` beside the MP3:
+This creates a folder `My Song/` beside the MP3 and opens its `player.html` in your browser:
 
 | File | Contents |
 |---|---|
+| `player.html` | the player: the chords, the notes, the sheet music and a piano sound in one page. It works offline |
 | `chords.txt` | the chord sheet: four bars per row, a dot for each beat on which the chord continues, with the sung notes (simple melody) below |
 | `sheet.pdf` | sheet music: the simple melody on a staff, with chord names above. A bar without singing has one slash per beat |
 | `sheet-detailed.pdf` | the same with the detailed melody |
@@ -39,8 +40,20 @@ Repeated notes and fast runs stay as sung. On the page only, `sheet.pdf` also ro
 eighth notes, while `sheet-detailed.pdf` keeps sixteenths. `melody.mid`, the Voice line and
 `simple_notes` keep the real timing.
 
-If nobody sings, there is no Voice line, no MIDI file and only one sheet. The staff then has slashes only.
-If no bars are found, there is no sheet music.
+### The player
+
+- Click a first and a last bar to pick a section, in either order. A third click starts over. With
+  nothing picked, Play covers the whole song. Picking bars stops the sound.
+- **Simple / Detailed** changes the notes under the bars, the melody you hear and the sheet music.
+  You can switch while it plays.
+- **Loop** repeats the section. **Melody** and **Chords** turn each part on or off.
+- The P key plays and stops. Everything else works from the keyboard too.
+- Bars have the same numbers as in the sheet music.
+- It plays a piano-like tone, not the recording.
+
+If nobody sings, there is no Voice line, no MIDI file and only one sheet. The staff then has slashes only,
+and the player has no Melody or version switch.
+If no bars are found, there is no sheet music, and you pick chords instead of bars in the player.
 If LilyPond fails, you get a warning naming the missing PDF, and every other file.
 
 If the folder already exists, chordout stops and leaves it alone.

@@ -8,10 +8,11 @@ voice and instrumental as audio.
 - Design: `docs/superpowers/specs/2026-12-23-chord-sheet-design.md`
 - Plan: `docs/superpowers/plans/2026-12-23-chord-sheet.md`
 
-**Status:** design and plan approved, including sheet music and the player. Nothing built
-yet. Build the plan with
-superpowers:subagent-driven-development, only when the user says to start.
+**Status:** the first version is built: chord sheet, separated audio, melody, sheet music and player.
 **Next feature:** play-along with the original recording. It needs its own design first.
+
+The melody has two versions: detailed (every note heard) and simple (easier to follow, the default).
+`simplify` in `melody.py` makes the simple one from the detailed one.
 
 ## Tech stack
 
@@ -20,10 +21,10 @@ bars), `demucs` (voice separation), `librosa` (pitch, key), `pretty_midi`, `pyte
 LilyPond 2.26 from Homebrew (the PyPI package is old and Intel-only). The player is one
 HTML file with plain JS and Web Audio.
 
-## Commands (not yet verified: remove this note once they have been run)
+## Commands
 
 - Install: `brew install lilypond`, then `uv sync`
-- Run: `uv run chordout "song.mp3"`
+- Run: `uv run chordout "song.mp3"` (opens the player; put `BROWSER=true` in front to prevent that)
 - Test: `uv run pytest`
 - Build: `uv build`
 
