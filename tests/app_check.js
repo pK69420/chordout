@@ -1,0 +1,386 @@
+// Runs the script of the app's page against a pretend browser and app: PAGE=page.html node app_check.js
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const html = fs.readFileSync(process.env.PAGE, "utf8");
+const script = html.split("<script>")[1].split("</script>")[0];
+const ROW = 80, ABOVE = 200;        // pixels: every row, and what is above the first one
+
+class Element {
+  constructor(page, tag, attributes = {}) {
+    Object.assign(this, { page, tag, attributes, children: [], parent: null, listeners: {}, dataset: {}, text: "", files: [], value: "" });
+    this.hidden = "hidden" in attributes;
+  }
+  get id() { return this.attributes.id; }
+  get className() { return this.attributes.class ?? ""; }
+  set className(value) { this.attributes.class = value; }
+  get href() { return this.attributes.href; }
+  set href(value) { this.attributes.href = value; }
+  get content() { return this.tag === "template" ? this : this.attributes.content; }
+  get firstElementChild() { return this.children[0] ?? null; }
+  get textContent() { return this.text + this.children.map(child => child.textContent).join(""); }
+  set textContent(text) { this.page.writes.push([this.id, text]); this.replaceChildren(); this.text = text; }
+  get isConnected() { return this === this.page.body || !!this.parent?.isConnected; }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  cloneNode() {
+    const copy = new Element(this.page, this.tag, { ...this.attributes });
+    copy.text = this.text;
+    copy.append(...this.children.map(child => child.cloneNode()));
+    return copy;
+  }
+  remove() {
+    if (this.contains(this.page.document.activeElement)) this.page.document.activeElement = this.page.body;
+    if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this);
+    this.parent = null;
+  }
+  insertBefore(child, next) {
+    child.remove();     // as in a browser, moving a row takes the focus out of it
+    this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, child);
+    child.parent = this;
+  }
+  append(...children) { for (const child of children) this.insertBefore(child, null); }
+  replaceChildren(...children) { for (const child of [...this.children]) child.remove(); this.append(...children); }
+  contains(other) { return !!other && (other === this || this.contains(other.parent)); }
+  closest(tag) { return this.tag === tag ? this : this.parent?.closest(tag) ?? null; }
+  matches(selector) {
+    const [, tag, name, of, kind, hover] = selector.match(/^([a-z][a-z0-9]*)?(?:#([\w-]+))?(?:\[name=(\w+)\])?(?:\.([\w-]+))?(:hover)?$/);
+    return (!tag || tag === this.tag) && (!name || name === this.id) && (!of || of === this.attributes.name)
+      && (!kind || this.className.split(" ").includes(kind)) && (!hover || this.contains(this.page.pointed));
+  }
+  querySelectorAll(selector) {
+    const [last, parent] = selector.split(" > ").reverse();
+    const all = this.children.flatMap(child => child.tag === "template" ? [child] : [child, ...child.querySelectorAll("*")]);
+    if (selector === "*") return all;
+    return all.filter(element => element.matches(last) && (!parent || element.parent.matches(parent)));
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+  addEventListener(type, run) { (this.listeners[type] ??= []).push(run); }
+  fire(type, values = {}) {
+    const event = { target: this, prevented: false, preventDefault() { this.prevented = true; }, ...values };
+    for (const run of [this[`on${type}`], ...this.listeners[type] ?? []]) run?.(event);
+    return event;
+  }
+  click() { this.clicked = true; return this.fire("click"); }
+  focus() { this.page.document.activeElement = this; }
+  getBoundingClientRect() {
+    const row = this.page.body.querySelectorAll("li").filter(li => !li.hidden).indexOf(this.closest("li"));
+    const top = ABOVE + row * ROW - this.page.window.scrollY;
+    return { top, bottom: top + ROW };
+  }
+}
+
+function parse(page, text) {
+  const root = new Element(page, "root"), open = [root];
+  for (const [, comment, end, tag, attributes, words] of text.matchAll(/(<!--.*?-->|<!DOCTYPE[^>]*>)|<\/(\w+)>|<(\w+)((?:"[^"]*"|[^>"])*)>|([^<]+)/gs)) {
+    if (comment) continue;
+    if (end) open.pop();
+    else if (words !== undefined) { if (words.trim()) open.at(-1).text += words; }
+    else {
+      const values = Object.fromEntries([...attributes.matchAll(/([\w-]+)(?:="([^"]*)")?/g)].map(([, name, value]) => [name, value ?? ""]));
+      const element = new Element(page, tag, values);
+      open.at(-1).append(element);
+      if (!["meta", "link", "input", "br"].includes(tag)) open.push(element);
+    }
+  }
+  return root;
+}
+
+const settle = async () => { for (let i = 0; i < 30; i++) await null; };
+const job = (id, name, state = "running", more = {}) => ({ id, name, state, step: state === "running" ? "Separating the voice..." : "", seconds: 0, error: "", ...more });
+const song = (folder, facts = ["Key: G", "3:16"]) => ({ folder, title: folder, facts });
+
+/** The page after loading, and the app behind it. */
+async function open({ jobs = [], songs = [], stored = {}, first = { jobs, songs } } = {}) {
+  const page = { document: {}, writes: [], pointed: null, timers: new Map(), asked: [], reloads: 0, jobs, songs, answer: null };
+  const text = html.replace(/<style>.*?<\/style>/s, "").replace(/<script>.*?<\/script>/s, "")
+    .replace(/(id="state">).*?(<\/script>)/s, "$1$2");
+  const window = page.window = new Element(page, "window");
+  page.body = parse(page, text);
+  const document = page.document = page.body;
+  document.activeElement = page.body;
+  document.getElementById = id => page.body.querySelectorAll("*").find(element => element.id === id) ?? null;
+  document.createElement = tag => new Element(page, tag);
+  page.$ = document.getElementById;
+  page.$("state").text = JSON.stringify(first);
+  page.writes.length = 0;
+  let last = 0;
+  const reply = (status, body) => ({ ok: status < 300, status, json: async () => structuredClone(body) });
+  Object.assign(window, {
+    document, window, scrollY: 0, console, Map, Set, JSON, Promise, encodeURIComponent, decodeURIComponent,
+    addEventListener: window.addEventListener.bind(window),
+    scrollBy(x, y) { window.scrollY += y; }, scrollTo(x, y) { window.scrollY = y; },
+    location: { reload() { page.reloads++; } },
+    sessionStorage: { getItem: key => stored[key] ?? null, setItem(key, value) { stored[key] = value; } },
+    setTimeout(run, delay) { page.timers.set(++last, { run, delay }); return last; },
+    clearTimeout(id) { page.timers.delete(id); },
+    async fetch(address, { method = "GET", headers = {}, body } = {}) {
+      page.asked.push({ method, address, secret: headers["X-Chordout"], body });
+      const own = page.answer?.(method, address, body);
+      if (own) return reply(...await own);
+      return method === "PUT" ? reply(201, page.accept(decodeURIComponent(address.split("name=")[1])))
+        : method === "DELETE" ? reply(204) : reply(200, { jobs: page.jobs, songs: page.songs });
+    },
+  });
+  page.accept = name => { const added = job(String(100 + page.asked.length), name, "waiting"); page.jobs = [...page.jobs, added]; return added; };
+  page.poll = async (values = {}) => {        // the app has moved on, and the page asks
+    Object.assign(page, values);
+    const [id, { run }] = [...page.timers][0];
+    page.timers.delete(id);
+    run();
+    await settle();
+  };
+  page.rows = list => page.$(list).children;
+  page.names = list => page.rows(list).filter(row => !row.hidden).map(row => row.querySelector("h2").textContent);
+  page.said = () => page.writes.filter(([id, text]) => ["told", "message"].includes(id) && text).map(([, text]) => text);
+  page.choose = async (...files) => { Object.assign(page.$("files"), { files, value: "C:\\fakepath" }); page.$("files").fire("change"); await settle(); };
+  page.drop = async (...items) => {
+    const event = window.fire("drop", { dataTransfer: { types: [], items: items.map(item => ({
+      kind: typeof item === "string" ? "string" : "file", getAsFile: () => item,
+      webkitGetAsEntry: () => typeof item === "string" ? null : { isDirectory: !!item.folder },
+    })) } });
+    await settle();
+    return event;
+  };
+  vm.runInNewContext(script, window);
+  await settle();
+  return page;
+}
+
+test("each job has its name, step, time and a named button; the next to finish is nearest the songs", async () => {
+  const page = await open({ jobs: [job("1", "bad.mp3", "failed", { error: "bad.mp3 is silent", seconds: 9 }),
+    job("2", "a.mp3", "running", { seconds: 84 }), job("3", "b.mp3", "waiting"), job("4", "c.mp3", "waiting")] });
+  assert.deepEqual(page.names("jobs"), ["c.mp3", "b.mp3", "a.mp3", "bad.mp3"]);
+  const facts = page.rows("jobs").map(row => row.querySelector(".facts").children.filter(part => !part.hidden).map(part => part.textContent));
+  assert.deepEqual(facts, [["Waiting, number 2 in line"], ["Waiting, next in line"], ["Separating the voice...", "1:24"], ["bad.mp3 is silent"]]);
+  const buttons = page.rows("jobs").map(row => row.querySelector("button"));
+  assert.deepEqual(buttons.map(button => button.textContent), ["Cancel", "Cancel", "Cancel", "Dismiss"]);
+  assert.equal(buttons[3].attributes["aria-label"], "Dismiss bad.mp3");
+});
+
+test("a finished song takes the place of its job and nothing else is touched", async () => {
+  const page = await open({ jobs: [job("1", "New v1.mp3"), job("2", "b.mp3", "waiting")], songs: [song("Old"), song("Older")] });
+  const [old, older] = page.rows("songs"), waiting = page.rows("jobs")[0];
+  const link = old.querySelector("a"), top = old.getBoundingClientRect().top;
+  link.focus();
+  await page.poll({ songs: [song("New v1"), song("Old"), song("Older")] });    // for a moment it is in both
+  assert.deepEqual([page.names("jobs"), page.names("songs")], [["b.mp3", "New v1.mp3"], ["Old", "Older"]]);
+  await page.poll({ jobs: [job("2", "b.mp3")] });
+  assert.deepEqual([page.names("jobs"), page.names("songs")], [["b.mp3"], ["New v1", "Old", "Older"]]);
+  assert.ok(page.rows("songs")[1] === old && page.rows("songs")[2] === older && page.rows("jobs")[0] === waiting);
+  assert.equal(page.document.activeElement, link);
+  assert.deepEqual([old.getBoundingClientRect().top, page.window.scrollY], [top, 0]);
+  assert.equal(page.$("message").textContent, "New v1 is ready.");
+  assert.equal(page.$("count").textContent, "3 songs");
+});
+
+test("songs lead to their players and show their facts", async () => {
+  const page = await open({ songs: [song("50% #1?", ["Piano, two hands", "Key: D"]), song("เพลง")] });
+  const [row] = page.rows("songs");
+  assert.equal(row.querySelector("a").href, "/50%25%20%231%3F/player.html#library");
+  assert.deepEqual(row.querySelector(".facts").children.map(fact => fact.textContent), ["Piano, two hands", "Key: D"]);
+  await page.poll({ songs: [song("50% #1?", ["Key: E"]), song("เพลง")] });
+  assert.equal(page.rows("songs")[0], row);
+  assert.deepEqual(row.querySelector(".facts").children.map(fact => fact.textContent), ["Key: E"]);
+});
+
+test("a search stays, also for a song that joins, and after coming back", async () => {
+  const stored = {}, songs = [song("Cinderella"), song("Canon")];
+  const page = await open({ songs, stored, jobs: [job("1", "Perfect.mp3")] });
+  page.$("search").value = "cinder";
+  page.$("search").fire("input");
+  await page.poll({ jobs: [], songs: [song("Perfect"), ...songs] });
+  assert.deepEqual(page.names("songs"), ["Cinderella"]);
+  assert.equal(page.$("count").textContent, "1 of 3 songs");
+  assert.equal(page.$("message").textContent, "Perfect is ready.");
+  const back = await open({ songs, stored });
+  assert.equal(back.$("search").value, "cinder");
+  assert.deepEqual(back.names("songs"), ["Cinderella"]);
+});
+
+test("an empty library says what to do, and has nothing to search", async () => {
+  const page = await open();
+  assert.ok(!page.$("empty").hidden);
+  assert.ok(page.$("search").hidden && page.$("count").hidden);
+  await page.poll({ jobs: [job("1", "a.mp3")] });
+  assert.ok(page.$("empty").hidden && page.$("search").hidden);
+  await page.poll({ jobs: [], songs: [song("a")] });
+  assert.ok(page.$("empty").hidden && !page.$("search").hidden && !page.$("count").hidden);
+});
+
+test("the focus goes to the next row when its own disappears, and to the button when none is left", async () => {
+  const page = await open({ jobs: [job("1", "a.mp3"), job("2", "b.mp3", "waiting")], songs: [song("Old")] });
+  page.rows("jobs")[0].querySelector("button").focus();
+  await page.poll({ jobs: [job("1", "a.mp3")] });
+  assert.equal(page.document.activeElement, page.rows("jobs")[0]);
+  await page.poll({ jobs: [], songs: [song("a"), song("Old")] });
+  assert.equal(page.document.activeElement, page.rows("songs")[0]);
+  await page.poll({ songs: [] });
+  assert.equal(page.document.activeElement, page.$("choose"));
+});
+
+test("rows under the pointer stay where they are when something above them goes", async () => {
+  const page = await open({ jobs: [job("1", "a.mp3"), job("2", "b.mp3", "waiting")], songs: [song("Old"), song("Older")] });
+  page.window.scrollY = 300;
+  const row = page.pointed = page.rows("songs")[1], top = row.getBoundingClientRect().top;
+  await page.poll({ jobs: [job("1", "a.mp3")] });
+  assert.equal(row.getBoundingClientRect().top, top);
+});
+
+test("asks every second while there are jobs, rarely otherwise, and never while hidden", async () => {
+  const page = await open({ jobs: [job("1", "a.mp3")] });
+  const delays = () => [...page.timers.values()].map(timer => timer.delay);
+  assert.deepEqual(delays(), [1000]);
+  await page.poll({ jobs: [job("1", "a.mp3", "failed", { error: "no" })] });
+  assert.deepEqual(delays(), [10000]);
+  page.document.hidden = true;
+  page.document.fire("visibilitychange");
+  assert.deepEqual(delays(), []);
+  await page.choose({ name: "b.mp3", size: 5 });      // one that was still on its way
+  assert.deepEqual(delays(), []);
+  page.jobs = [];
+  const asked = page.asked.length;
+  page.document.hidden = false;
+  page.document.fire("visibilitychange");
+  await settle();
+  assert.equal(page.asked.length, asked + 1);
+  assert.deepEqual(delays(), [10000]);
+  assert.ok(page.asked.every(({ secret }) => secret === "the-secret"));
+});
+
+test("steps are told once, not every second", async () => {
+  const page = await open({ jobs: [job("1", "a.mp3"), job("2", "b.mp3", "waiting")] });
+  assert.deepEqual(page.said(), []);
+  for (const seconds of [1, 2]) await page.poll({ jobs: [job("1", "a.mp3", "running", { seconds }), job("2", "b.mp3", "waiting")] });
+  assert.deepEqual(page.said(), []);
+  for (const seconds of [3, 4]) await page.poll({ jobs: [job("1", "a.mp3", "running", { seconds, step: "Finding beats..." })] });
+  assert.deepEqual(page.said(), ["a.mp3: Finding beats..."]);
+  for (const _ of [1, 2]) await page.poll({ jobs: [job("1", "a.mp3", "failed", { error: "the disk may be full" })] });
+  assert.deepEqual(page.said().slice(1), ["a.mp3: the disk may be full"]);
+});
+
+test("a stopped app is said, and a new start loads the page again", async () => {
+  const page = await open({ jobs: [job("1", "a.mp3")], songs: [song("Old")] });
+  page.answer = () => { throw new TypeError("Failed to fetch"); };
+  await page.poll();
+  await page.poll();
+  assert.match(page.$("message").textContent, /app was stopped.*uv run chordout --app/s);
+  assert.equal(page.said().length, 1);
+  assert.deepEqual([page.names("jobs"), page.names("songs")], [[], ["Old"]]);
+  assert.equal([...page.timers.values()][0].delay, 1000);
+  page.answer = () => [403, { error: "this page is from an earlier start of the app; reload it" }];
+  await page.poll();
+  assert.equal(page.reloads, 1);
+});
+
+test("the app's own trouble is shown until it is over", async () => {
+  const page = await open({ songs: [song("Old")] });
+  page.answer = () => [500, { error: "can't read the songs folder" }];
+  await page.poll();
+  assert.equal(page.$("message").textContent, "can't read the songs folder");
+  assert.deepEqual(page.names("songs"), ["Old"]);
+  page.answer = null;
+  await page.poll();
+  assert.equal(page.$("message").textContent, "");
+});
+
+test("a page that could not list the songs doesn't call the library empty", async () => {
+  const page = await open({ first: null, songs: [song("Old")] });
+  assert.deepEqual(page.names("songs"), ["Old"]);
+  assert.deepEqual(page.said(), []);      // it was there before
+});
+
+test("chosen files are added one after the other, and can be chosen again", async () => {
+  const page = await open();
+  let free;
+  page.answer = method => method === "PUT" && !free ? new Promise(done => { free = () => done([201, page.accept("a #1.mp3")]); }) : null;
+  const files = [{ name: "a #1.mp3", size: 5 }, { name: "b.mp3", size: 5 }];
+  await page.choose(...files);
+  const puts = () => page.asked.filter(({ method }) => method === "PUT");
+  assert.deepEqual(page.names("jobs"), ["b.mp3", "a #1.mp3"]);
+  assert.equal(page.rows("jobs")[1].querySelector(".facts").children[0].textContent, "Adding...");
+  assert.equal(page.window.fire("beforeunload").prevented, true);
+  assert.equal(puts().length, 1);
+  free();
+  await settle();
+  assert.deepEqual(puts().map(({ address, body, secret }) => [address, body, secret]),
+    [["/songs?name=a%20%231.mp3", files[0], "the-secret"], ["/songs?name=b.mp3", files[1], "the-secret"]]);
+  assert.deepEqual(page.names("jobs"), ["b.mp3", "a #1.mp3"]);
+  assert.equal(page.$("files").value, "");
+  assert.equal(page.window.fire("beforeunload").prevented, false);
+});
+
+test("a refused file says why beside its name until it is dismissed, and the others go on", async () => {
+  const page = await open();
+  page.answer = (method, address) => address.includes("notes") ? [422, { error: "can't read notes.txt as audio" }] : null;
+  await page.choose({ name: "notes.txt", size: 5 }, { name: "huge.wav", size: 2 ** 30 + 1 }, { name: "b.mp3", size: 5 });
+  assert.deepEqual(page.names("jobs"), ["huge.wav", "notes.txt", "b.mp3"]);      // what will finish is next to the songs
+  const [huge, notes] = page.rows("jobs");
+  assert.match(huge.textContent, /larger than 1 GB/);
+  assert.ok(!page.asked.some(({ address }) => address.includes("huge")));
+  assert.match(notes.textContent, /can't read notes.txt as audio/);
+  assert.ok(page.said().some(text => text.includes("can't read notes.txt as audio")));
+  notes.querySelector("button").click();
+  await settle();
+  assert.deepEqual(page.names("jobs"), ["huge.wav", "b.mp3"]);
+  assert.ok(!page.asked.some(({ method }) => method === "DELETE"));
+});
+
+test("a file that can't be sent says so", async () => {
+  const page = await open();
+  page.answer = method => { if (method === "PUT") throw new TypeError("Failed to fetch"); };
+  await page.choose({ name: "gone.mp3", size: 5 });
+  assert.match(page.rows("jobs")[0].textContent, /could not be added/);
+});
+
+test("cancel asks the app and shows the result", async () => {
+  const page = await open({ jobs: [job("7", "a.mp3")] });
+  page.answer = method => { if (method === "DELETE") page.jobs = []; };
+  page.rows("jobs")[0].querySelector("button").click();
+  await settle();
+  assert.deepEqual(page.asked.filter(({ method }) => method === "DELETE").map(({ address, secret }) => [address, secret]), [["/jobs/7", "the-secret"]]);
+  assert.deepEqual(page.names("jobs"), []);
+});
+
+test("a late answer doesn't bring back what is gone", async () => {
+  const page = await open({ jobs: [job("7", "a.mp3")] });
+  let free;
+  const old = { jobs: page.jobs, songs: [] };
+  page.answer = method => method === "GET" && !free ? new Promise(done => { free = () => done([200, old]); }) : null;
+  await page.poll();
+  page.jobs = [];
+  page.rows("jobs")[0].querySelector("button").click();
+  await settle();
+  free();
+  await settle();
+  assert.deepEqual(page.names("jobs"), []);
+});
+
+test("files dropped anywhere are added; folders and other things say so", async () => {
+  const page = await open();
+  const cover = page.$("dropping"), files = { dataTransfer: { types: ["Files"] } };
+  assert.ok(cover.hidden);
+  assert.ok(page.window.fire("dragenter", files).prevented);      // or the cover, once there, gets no drop
+  assert.ok(page.window.fire("dragover", files).prevented && !cover.hidden);
+  page.window.fire("dragleave", { target: page.body });       // the page is now under the cover
+  assert.ok(!cover.hidden);
+  page.window.fire("dragleave", { target: cover });
+  assert.ok(cover.hidden);
+  assert.ok(page.window.fire("dragover", { dataTransfer: { types: ["text/plain"] } }).prevented && cover.hidden);
+  page.window.fire("dragover", files);
+  const event = await page.drop({ name: "a.mp3", size: 5 }, { name: "Album", folder: true });
+  assert.ok(event.prevented && cover.hidden);
+  assert.deepEqual(page.names("jobs"), ["Album", "a.mp3"]);
+  assert.match(page.rows("jobs").find(row => row.textContent.includes("Album")).textContent, /folder/);
+  assert.ok((await page.drop("https://example.com")).prevented);
+  assert.match(page.$("message").textContent, /not a file/);
+  assert.equal(page.asked.filter(({ method }) => method === "PUT").length, 1);
+});
+
+test("the button opens the browser's own file window", async () => {
+  const page = await open();
+  page.$("choose").click();
+  assert.ok(page.$("files").clicked);
+});

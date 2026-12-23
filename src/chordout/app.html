@@ -9,74 +9,246 @@
 <title>All songs</title>
 <style>
 {{style}}
+{{list_style}}
+html { overflow-anchor: none; }     /* the script does it, because not every browser can */
+header { min-height: 3.75rem; }     /* the same without songs */
+.add { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: 1rem; border: 1px dashed var(--line); border-radius: .4rem; }
+.add h2 { font-size: 1rem; }
+.add p { flex-basis: 100%; }
+#message { min-height: 1.4rem; margin-block: .6rem; color: var(--ink); overflow-wrap: anywhere; }
+#told { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+/* A job is as high as a song, so a finished one takes its place and nothing moves. */
+#jobs { border: 0; }
+#songs:empty { border: 0; }
+#jobs li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: .8rem; }
+#jobs li > div { min-width: 0; }
+#jobs .facts span { overflow-wrap: anywhere; }
+#jobs .time { font-variant-numeric: tabular-nums; }
+#jobs .failed { color: var(--left-edge); }
+li:focus-visible { outline-offset: -3px; }
+#dropping {
+  position: fixed; inset: 0; z-index: 5; max-width: none; display: grid; place-items: center; padding: 1rem;
+  font-size: 1.75rem; font-weight: 600; text-align: center; color: var(--now);
+  background: color-mix(in srgb, var(--page) 88%, transparent); outline: 3px dashed var(--now); outline-offset: -1rem;
+}
 </style>
 </head>
 <body>
-<header><h1>All songs</h1></header>
+{{header}}
 <main>
-  <p><label>Add songs (MP3, WAV, FLAC or OGG, up to 7 minutes) <input type="file" id="files" multiple></label></p>
+  <section class="add" aria-labelledby="add-title">
+    <h2 id="add-title">Drop songs on this page, or</h2>
+    <button type="button" class="button main" id="choose" aria-describedby="limits">Choose files</button>
+    <input type="file" id="files" multiple accept=".mp3,.wav,.flac,.ogg" hidden>
+    <p id="limits">MP3, WAV, FLAC or OGG, up to 7 minutes each. A song takes one to two minutes.</p>
+  </section>
   <p id="message" role="status"></p>
-  <ul id="jobs"></ul>
-  <ul id="songs"></ul>
+  <p id="told" role="status"></p>
+  <ul id="jobs" role="list" aria-label="Songs being added"></ul>
+  <ul id="songs" role="list" aria-label="Finished songs"></ul>
+  <p id="empty" hidden>No songs yet. When one is finished, it appears here. Click it to see its chords and notes and play along.</p>
 </main>
+<div id="dropping" hidden>Drop to add</div>
+<template id="job"><li><div><h2></h2><p class="facts"><span class="step"></span><span class="time"></span></p></div><button type="button" class="button"></button></li></template>
+<template id="song">{{row}}</template>
+<script type="application/json" id="state">{{state}}</script>
 <script>
 "use strict";
+{{list_script}}
 const $ = id => document.getElementById(id);
 const headers = { "X-Chordout": document.querySelector("meta[name=secret]").content };
-const STOPPED = "The app was stopped. To start it again, run this in Terminal: uv run chordout --app";
+const STOPPED = "The app was stopped, and songs that were not finished have to be added again. "
+  + "To start it, run this in Terminal, in the chordout project folder: uv run chordout --app (and your own folder, if you gave one)";
 const LARGEST = {{largest}};    // bytes; the server hangs up on more
-const say = text => { $("message").textContent = text; };
-let shown = "", trouble = "";
+const SEARCH = "chordout-search";       // its name in the browser's storage
+let state = { jobs: [], songs: [] };    // as the app last told
+let files = [];         // on their way to the app, or refused by it; they look like its jobs
+let trouble = "", listed = "", timer, turn = 0, added = 0;
+let known = null;       // the songs and steps shown before, to tell what is new
 
-function add(parent, tag, text) {
-  const element = parent.appendChild(document.createElement(tag));
-  element.textContent = text;
-  return element;
+function put(element, text) {
+  if (element.textContent !== text) element.textContent = text;
+}
+
+/** Make the rows of a list match the items. Rows that stay are not moved, so they keep the focus. */
+function sync(list, items, key, template, fill) {
+  const old = new Map([...list.children].map(row => [row.dataset.key, row]));
+  const keys = new Set(items.map(key));
+  for (const [name, row] of old) if (!keys.has(name)) row.remove();
+  items.forEach((item, i) => {
+    const row = old.get(key(item)) ?? $(template).content.firstElementChild.cloneNode(true);
+    row.dataset.key = key(item);
+    fill(row, item);
+    if (list.children[i] !== row) list.insertBefore(row, list.children[i] ?? null);
+  });
+}
+
+function fillJob(row, job) {
+  const failed = job.state === "failed", button = row.querySelector("button");
+  const [step, time] = row.querySelector(".facts").children;
+  put(row.querySelector("h2"), job.name);
+  put(step, job.error || job.step || (job.place === 1 ? "Waiting, next in line" : `Waiting, number ${job.place} in line`));
+  step.className = failed ? "failed" : "step";
+  put(time, `${Math.floor(job.seconds / 60)}:${String(job.seconds % 60).padStart(2, "0")}`);
+  time.hidden = job.state !== "running";
+  put(button, failed ? "Dismiss" : "Cancel");
+  button.setAttribute("aria-label", `${button.textContent} ${job.name}`);
+  button.hidden = job.state === "adding";
+  button.onclick = () => remove(job);
+}
+
+function fillSong(row, song) {
+  row.querySelector("a").href = `/${encodeURIComponent(song.folder)}/player.html#library`;
+  put(row.querySelector("h2"), song.title);
+  row.querySelector(".facts").replaceChildren(...song.facts.map(fact => {
+    const part = document.createElement("span");
+    part.textContent = fact;
+    return part;
+  }));
+}
+
+const visibleRows = () => [...document.querySelectorAll("li")].filter(row => !row.hidden);
+
+/** Show the state. With `still`, what the user points at or reads stays where it is on the screen. */
+function render(still) {
+  const before = visibleRows(), focused = document.activeElement?.closest("li");
+  const anchor = still && (document.querySelector("li:hover") ?? focused
+    ?? (scrollY > 0 && before.find(row => row.getBoundingClientRect().bottom > 0)));
+  const top = anchor && anchor.getBoundingClientRect().top;
+
+  let place = 0;
+  const jobs = [...state.jobs, ...files].map(job => job.state === "waiting" ? { ...job, place: ++place } : job);
+  // For a moment a finished song is also still a job.
+  const busy = new Set(jobs.filter(job => job.state === "running").map(job => job.name.replace(/\.[^.]*$/, "")));
+  const songs = state.songs.filter(song => !busy.has(song.folder));
+  // Newest first, like the songs, so the one that finishes is next to them.
+  sync($("jobs"), jobs.toReversed(), job => job.id, "job", fillJob);
+  if (JSON.stringify(songs) !== listed) {
+    listed = JSON.stringify(songs);
+    sync($("songs"), songs, song => song.folder, "song", fillSong);
+    filter();
+  }
+  search.hidden = $("count").hidden = !songs.length;
+  $("empty").hidden = !!(songs.length || jobs.length);
+
+  if (focused && !focused.isConnected) {
+    const rows = visibleRows(), last = before.slice(0, before.indexOf(focused)).findLast(row => row.isConnected);
+    const next = rows[rows.indexOf(last) + 1] ?? rows.at(-1) ?? $("choose");
+    if (next !== $("choose")) next.tabIndex = -1;
+    next.focus({ preventScroll: true });
+  }
+  if (anchor && anchor.isConnected) scrollBy(0, anchor.getBoundingClientRect().top - top);
+
+  const steps = new Map(jobs.map(job => [job.id, job.error || job.step]));
+  if (known) {
+    const news = jobs.filter(job => steps.get(job.id) && steps.get(job.id) !== known.steps.get(job.id));
+    if (news.length) $("told").textContent = news.map(job => `${job.name}: ${steps.get(job.id)}`).join(". ");
+    const ready = songs.filter(song => !known.folders.has(song.folder));
+    if (ready.length) $("message").textContent = ready.map(song => `${song.title} is ready.`).join(" ");
+  }
+  known = { steps, folders: new Set(songs.map(song => song.folder)) };
 }
 
 async function refresh() {
+  clearTimeout(timer);
+  const mine = ++turn;
+  let now = "", told = null;
   try {
-    const answer = await fetch("/state", { headers }), state = await answer.json();
-    if (!answer.ok) throw new Error(state.error);
-    if (trouble && $("message").textContent === trouble) say("");
-    trouble = "";
-    if (JSON.stringify(state) === shown) return;     // keeps the focus where it is
-    shown = JSON.stringify(state);
-    $("jobs").replaceChildren();
-    for (const job of state.jobs) {
-      const row = add($("jobs"), "li", `${job.name}: ${job.error || job.step || job.state} (${job.seconds} s) `);
-      add(row, "button", job.state === "failed" ? "Dismiss" : "Cancel").onclick = async () => {
-        await fetch(`/jobs/${job.id}`, { method: "DELETE", headers }).catch(() => say(STOPPED));
-        refresh();
-      };
-    }
-    $("songs").replaceChildren();
-    for (const song of state.songs) {
-      add(add($("songs"), "li", ""), "a", [song.title, ...song.facts].join(", ")).href =
-        `/${encodeURIComponent(song.folder)}/player.html#library`;
-    }
-  } catch (error) {
-    trouble = error instanceof TypeError ? STOPPED : error.message;     // no answer, or the app's own line
-    say(trouble);
+    const answer = await fetch("/state", { headers });
+    if (answer.status === 403 && !adding()) return location.reload();   // the app was started again
+    told = await answer.json();
+    if (!answer.ok) now = told.error;
+  } catch { now = STOPPED; }
+  if (mine !== turn) return;
+  if (!now) state = told;
+  if (now === STOPPED) state.jobs = [];
+  if (now !== trouble) {
+    if (now || $("message").textContent === trouble) $("message").textContent = now;
+    trouble = now;
+  }
+  if (known || !now) render(true);
+  if (!document.hidden) timer = setTimeout(refresh, trouble || state.jobs.some(job => job.state !== "failed") ? 1000 : 10000);
+}
+
+const adding = () => files.some(file => file.state === "adding");
+
+async function remove(job) {
+  if (files.includes(job)) {
+    files = files.filter(file => file !== job);
+    render();
+  } else {
+    await fetch(`/jobs/${job.id}`, { method: "DELETE", headers }).catch(() => {});      // refresh says it
+    refresh();
   }
 }
 
-$("files").onchange = async () => {
-  const problems = [], files = [...$("files").files];
-  $("files").value = "";
-  for (const file of files) {
-    say(`Adding ${file.name}...`);
-    if (file.size > LARGEST) { problems.push(`${file.name} is larger than 1 GB`); continue; }
-    try {
-      const answer = await fetch(`/songs?name=${encodeURIComponent(file.name)}`, { method: "PUT", headers, body: file });
-      if (!answer.ok) problems.push((await answer.json()).error);
-    } catch { problems.push(`${file.name} could not be added`); }
-    refresh();
+let sending = Promise.resolve();
+/** `chosen` holds files, and folders as { name, folder: true }. */
+function add(chosen) {
+  if (!trouble) $("message").textContent = "";
+  for (const file of chosen) {
+    const error = file.folder ? "This is a folder. Drop the songs inside it instead."
+      : file.size > LARGEST ? "This file is larger than 1 GB." : "";
+    const job = { id: `file ${++added}`, name: file.name, state: error ? "failed" : "adding", step: error ? "" : "Adding...", error, seconds: 0 };
+    files.push(job);
+    if (!error) sending = sending.then(() => send(file, job));
   }
-  say(problems.join(". "));
-};
+  scrollTo(0, 0);
+  render();
+}
 
-(async function poll() { await refresh(); setTimeout(poll, 1000); })();
+async function send(file, job) {
+  try {
+    const answer = await fetch(`/songs?name=${encodeURIComponent(file.name)}`, { method: "PUT", headers, body: file });
+    const told = await answer.json();
+    if (answer.ok) {
+      files = files.filter(other => other !== job);
+      if (!state.jobs.some(other => other.id === told.id)) state.jobs.push(told);
+    } else job.error = told.error;
+  } catch { job.error = "This file could not be added. Check that it is still there, and add it again."; }
+  if (job.error) [job.state, job.step] = ["failed", ""];
+  render(true);
+  refresh();
+}
+
+$("choose").addEventListener("click", () => $("files").click());
+$("files").addEventListener("change", () => {
+  add([...$("files").files]);
+  $("files").value = "";        // so that the same file can be chosen again
+});
+
+// While something is dragged, a cover takes the whole page, so there is one place to leave.
+addEventListener("dragenter", event => event.preventDefault());     // without it a drop on the new cover is lost
+addEventListener("dragover", event => {
+  event.preventDefault();
+  if (event.dataTransfer.types.includes("Files")) $("dropping").hidden = false;
+});
+addEventListener("dragleave", event => { if (event.target === $("dropping")) $("dropping").hidden = true; });
+addEventListener("pointermove", () => { $("dropping").hidden = true; });        // in case the leaving went unseen
+addEventListener("drop", event => {
+  event.preventDefault();       // or the browser opens the file
+  $("dropping").hidden = true;
+  const items = [...event.dataTransfer.items].filter(item => item.kind === "file");
+  if (items.length) add(items.map(item => {
+    const file = item.getAsFile();
+    return item.webkitGetAsEntry()?.isDirectory ? { name: file.name, folder: true } : file;
+  }));
+  else $("message").textContent = "That is not a file. Drop the file of a song, such as an MP3.";
+});
+
+addEventListener("beforeunload", event => { if (adding()) event.preventDefault(); });   // those would be lost
+document.addEventListener("visibilitychange", () => document.hidden ? clearTimeout(timer) : refresh());
+
+try { search.value = sessionStorage.getItem(SEARCH) ?? ""; } catch { /* storage is off */ }
+search.addEventListener("input", () => {
+  try { sessionStorage.setItem(SEARCH, search.value); } catch { /* storage is off */ }
+});
+const first = JSON.parse($("state").textContent);
+if (first) {
+  state = first;
+  render();
+}
+refresh();
 </script>
 </body>
 </html>

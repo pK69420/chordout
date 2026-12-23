@@ -27,8 +27,7 @@ from queue import SimpleQueue
 from urllib.parse import parse_qs, unquote
 
 from chordout import cli
-from chordout.library import is_song, list_songs
-from chordout.player import fill_page
+from chordout.library import app_html, is_song, list_songs
 
 COMMAND = [sys.executable, str(Path(sys.executable).with_name("chordout"))]
 WORK = ".chordout-app-"     # the start of a working folder's name; tempfile adds 8 characters
@@ -421,7 +420,10 @@ class Handler(BaseHTTPRequestHandler):
     def _get(self) -> None:
         path = self.path.partition("?")[0]
         if path in ("/", "/library.html"):      # players link to ../library.html
-            page = fill_page("app.html", {"secret": self.server.secret, "largest": str(LARGEST)})
+            state = None
+            with suppress(Refused):     # the page asks again, and shows why
+                state = self.server.app.state()
+            page = app_html(self.server.secret, LARGEST, state)
             self._head(200, "text/html", len(page := page.encode()), "frame-ancestors 'none'")
             self.wfile.write(page)
         elif path == "/state":

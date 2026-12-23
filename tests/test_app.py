@@ -3,6 +3,7 @@ import http.client
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -17,6 +18,7 @@ import pytest
 from chordout import app as app_module
 from chordout import cli
 from chordout.app import App, Refused, Server
+from chordout.library import library_html
 
 # Stands in for the command: the added file says what it should do.
 COMMAND = r'''
@@ -733,3 +735,43 @@ def test_nothing_outside_song_folders_can_be_read(client):
                  "/a/" + "x" * 300, f"/{quote(str(outside / 'other'), safe='')}/player.html"):
         assert client.ask("GET", path)[0] == 404, path
     assert client.songs == ["a"]
+
+
+# The page
+
+def embedded(page):
+    return json.loads(re.search(r'id="state">(.*?)</script>', page.decode(), re.S)[1])
+
+
+def test_the_page_opens_with_the_songs_and_jobs(client):
+    add_song(client.folder, "a", "</script><b>{{secret}} & เพลง")
+    client.hang("</script><b>.mp3".replace("/", ":"))
+    page = client.ask("GET", "/")[1]
+    assert embedded(page)["songs"] == [{"folder": "a", "title": "</script><b>{{secret}} & เพลง", "facts": []}]
+    assert embedded(page)["jobs"][0]["name"] == "<:script><b>.mp3"
+    assert b"<b>" not in page
+
+
+def test_the_page_opens_without_its_songs_folder(client):
+    client.folder.rename(client.folder.with_name("moved"))
+    status, page = client.ask("GET", "/")
+    assert status == 200 and embedded(page) is None
+    client.folder.with_name("moved").rename(client.folder)
+
+
+def test_the_page_has_the_rows_and_search_of_the_library(client):
+    page = client.ask("GET", "/")[1].decode()
+    library = library_html([("", "", [])])
+    row = re.search(r"<li>.*</li>", library)[0]
+    search = library.split("<script>")[1].split("</script>")[0]
+    header = library.split("<header>")[1].split("</header>")[0]
+    assert all(part in page for part in (row, search.strip(), header))
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_the_page_in_use(client, tmp_path):
+    page = tmp_path / "page.html"
+    page.write_text(client.ask("GET", "/")[1].decode().replace(client.secret, "the-secret"), encoding="utf-8")
+    check = subprocess.run(["node", Path(__file__).with_name("app_check.js")],
+                           env=os.environ | {"PAGE": str(page)}, capture_output=True, text=True, timeout=60)
+    assert check.returncode == 0, check.stdout + check.stderr

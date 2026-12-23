@@ -20,36 +20,22 @@ EMPTY = """<header><h1>All songs</h1></header>
   <p>When it is done, reload this page.</p>
 </main>"""
 
-LIST = """<header>
+HEADER = """<header>
   <div>
     <h1>All songs</h1>
     <p id="count" role="status"></p>
   </div>
   <input type="search" id="search" placeholder="Search titles" aria-label="Search titles">
-</header>
+</header>"""
+
+LIST = """%s
 <main>
-  <ul>
+  <ul id="songs">
 %s
   </ul>
 </main>
 <script>
-const rows = [...document.querySelectorAll("li")];
-const search = document.getElementById("search");
-const plain = text => text.normalize("NFKC").toLowerCase().trim();
-function filter() {
-  const wanted = plain(search.value), all = `${rows.length} ${rows.length === 1 ? "song" : "songs"}`;
-  let found = 0;
-  for (const row of rows) {
-    row.hidden = !plain(row.querySelector("h2").textContent).includes(wanted);
-    if (!row.hidden) found++;
-  }
-  document.getElementById("count").textContent =
-    !wanted ? all : found ? `${found} of ${all}` : "No song has that in its title";
-}
-search.addEventListener("input", filter);
-addEventListener("pageshow", filter);     // coming back, the browser may fill in the last search
-filter();
-</script>"""
+%s</script>"""
 
 
 def describe(data: dict) -> tuple[str, list[str]]:
@@ -69,14 +55,30 @@ def describe(data: dict) -> tuple[str, list[str]]:
     return data["title"], facts
 
 
+def row_html(name: str, title: str, facts: list[str]) -> str:
+    # The player shows its link back when it sees #library.
+    return (f'<li><a href="{quote(name, safe="")}/player.html#library"><h2>{escape(title)}</h2>'
+            f'<p class="facts">{"".join(f"<span>{escape(fact)}</span>" for fact in facts)}</p></a></li>')
+
+
+def app_html(secret: str, largest: int, state: dict | None) -> str:
+    """The app's page, with the header, rows and search of the library."""
+    return fill_page("app.html", {
+        "secret": secret, "largest": str(largest), "header": HEADER, "row": row_html("", "", []),
+        "list_style": _part("library.css"), "list_script": _part("library.js"),
+        "state": json.dumps(state).replace("<", r"\u003c"),
+    })
+
+
+def _part(name: str) -> str:
+    return Path(__file__).with_name(name).read_text(encoding="utf-8")
+
+
 def library_html(songs: list[tuple[str, str, list[str]]]) -> str:
     """The whole page, from the folder name, title and facts of each song."""
-    rows = "\n".join(
-        # The player shows its link back when it sees #library.
-        f'    <li><a href="{quote(name, safe="")}/player.html#library"><h2>{escape(title)}</h2>'
-        f'<p class="facts">{"".join(f"<span>{escape(fact)}</span>" for fact in facts)}</p></a></li>'
-        for name, title, facts in songs)
-    return fill_page("library.html", {"body": LIST % rows if songs else EMPTY})
+    rows = "\n".join(f"    {row_html(*song)}" for song in songs)
+    return fill_page("library.html", {
+        "body": LIST % (HEADER, rows, _part("library.js")) if songs else EMPTY, "list_style": _part("library.css")})
 
 
 def is_song(folder: Path) -> bool:

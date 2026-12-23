@@ -10,8 +10,8 @@ a MIDI melody, and the isolated voice and instrumental as audio.
 - Plan: `docs/superpowers/plans/2026-12-23-chord-sheet.md`
 
 **Status:** the first version is built: chord sheet, separated audio, melody, piano pieces, sheet music, player and song library.
-The app that converts added songs works (`app.py`); its page is still plain.
-**Next feature:** the look of the app's page, as in `docs/superpowers/specs/2026-12-24-app-design.md`.
+The app that converts added songs works too, as in `docs/superpowers/specs/2026-12-24-app-design.md`.
+**Next feature:** correcting notes by hand. It needs its own design first.
 
 The melody has two versions: detailed (keeps quick slides and ornaments) and simple (easier to follow, the default).
 `split_notes` in `models.py` finds the notes of both; they differ in how sure the model must be of a note edge.
@@ -27,6 +27,7 @@ from GitHub and run with `onnxruntime`), `swift-f0` (sung pitch), `transkun` (pi
 LilyPond 2.26 from Homebrew (the PyPI package is old and Intel-only). The player is one
 HTML file with plain JS and Web Audio; `player.py` joins it from `player.html`, `.css` and `.js`.
 `library.py` makes `library.html`, the page that lists the songs of a folder, in the player's style.
+The app's page has the same rows, `library.css` and `library.js`.
 `app.py` is the app: a local server from the standard library, with `app.html` as its page. It runs the command for each song.
 
 ## Commands
