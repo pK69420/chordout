@@ -1,5 +1,9 @@
 """The three pretrained models. Each is imported inside its function because they load slowly."""
 
+import io
+import sys
+import warnings
+from contextlib import redirect_stderr
 from pathlib import Path
 
 import numpy as np
@@ -8,10 +12,20 @@ from chordout.song import Chord
 
 
 def recognise_chords(path: Path) -> list[Chord]:
+    # pydub, which lv-chordia imports, has invalid escapes that Python reports on first import.
+    warnings.filterwarnings("ignore", category=SyntaxWarning, module=".*pydub")
     from lv_chordia.chord_recognition import chord_recognition
 
-    # lv-chordia looks for relative paths in its own install folder.
-    found = chord_recognition(audio_path=str(path.resolve()), chord_dict_name="submission")
+    # lv-chordia prints a progress line per model to stderr; pass on everything else.
+    printed = io.StringIO()
+    try:
+        with redirect_stderr(printed):
+            # lv-chordia looks for relative paths in its own install folder.
+            found = chord_recognition(audio_path=str(path.resolve()), chord_dict_name="submission")
+    finally:
+        sys.stderr.writelines(
+            line for line in printed.getvalue().splitlines(True) if not line.startswith("Inference: ")
+        )
     return [Chord(c["start_time"], c["end_time"], c["chord"]) for c in found]
 
 
