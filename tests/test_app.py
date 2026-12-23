@@ -571,6 +571,8 @@ def test_the_page_holds_the_secret_and_no_other_answer_does(client):
         status, page = client.ask("GET", path, headers=own, secret=False)
         assert status == 200 and client.secret.encode() in page
         assert client.headers["Content-Security-Policy"] == "frame-ancestors 'none'"
+        # Or a song page could open this one and read the secret from its window.
+        assert client.headers["Cross-Origin-Opener-Policy"] == "same-origin"
         assert client.headers["Cache-Control"] == "no-store"
         assert b"connect-src 'self'" in page
     assert client.secret not in json.dumps(client.ask("GET", "/state", secret=False)[1])
@@ -689,6 +691,13 @@ def test_song_files_may_not_use_the_app(client):
     assert policy == {"default-src": "'none'", "img-src": "data:", "style-src": "'unsafe-inline'",
                       "script-src": "'unsafe-inline'", "frame-ancestors": "'none'", "base-uri": "'none'",
                       "form-action": "'none'"}
+
+
+def test_no_answer_is_without_a_policy(client):
+    # A song page could open one that is, and use the app from that window.
+    for request in ("GET /" + "a" * 70_000, "POST /"):
+        head = client.raw(f"{request} HTTP/1.1\nHost: 127.0.0.1:{client.port}\n\n").partition(b"\r\n\r\n")[0]
+        assert head.split()[1] in (b"414", b"501") and b"\r\nContent-Security-Policy: default-src 'none'" in head
 
 
 def test_a_songs_folder_that_is_gone(client, capfd):

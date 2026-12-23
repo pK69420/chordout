@@ -70,10 +70,11 @@ The browser opens the app; Ctrl-C in Terminal stops it.
 
 ## Safety
 
-- The server listens on 127.0.0.1 only, at a free port.
+- The server listens on 127.0.0.1 only, at a fixed port, or a free one if that is taken.
 - Other websites can't use it: requests with another `Host` or `Origin` are refused, and changing requests need a secret that only the page has.
 - File names are cut to their last part and checked; nothing outside the songs folder can be read or written, also not through links.
 - The page may only talk to its own server (Content-Security-Policy).
+- A page in a song folder can't use the app or read its secret, but it can open and read the other songs, so only trusted folders belong there.
 
 ## When things go wrong
 

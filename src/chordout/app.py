@@ -21,6 +21,7 @@ import webbrowser
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from queue import SimpleQueue
@@ -112,6 +113,7 @@ def _put_beside(source: Path, target: Path) -> None:
     except FileExistsError:
         raise
     except OSError:
+        # shortcut: a power loss during the copy leaves a cut-off file with the real name; the song itself is whole.
         with source.open("rb") as old, target.open("xb") as new:
             try:
                 shutil.copyfileobj(old, new)
@@ -395,6 +397,10 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args) -> None:
         pass
 
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        """For what http.server refuses itself. Its own page has no policy, so a song page could use the app from there."""
+        self._send_json(code, {"error": message or HTTPStatus(code).phrase})
+
     def _answer(self, answer: Callable[[], None], changes: bool = False) -> None:
         with suppress(Refused):
             self.left = self._length()
@@ -424,7 +430,7 @@ class Handler(BaseHTTPRequestHandler):
             with suppress(Refused):     # the page asks again, and shows why
                 state = self.server.app.state()
             page = app_html(self.server.secret, LARGEST, state)
-            self._head(200, "text/html", len(page := page.encode()), "frame-ancestors 'none'")
+            self._head(200, "text/html", len(page := page.encode()), app=True)
             self.wfile.write(page)
         elif path == "/state":
             self._send_json(200, self.server.app.state())
@@ -483,14 +489,16 @@ class Handler(BaseHTTPRequestHandler):
         self._head(status, "application/json", len(body))
         self.wfile.write(body)
 
-    def _head(self, status: int, kind: str | None = None, length: int = 0, policy: str = POLICY) -> None:
+    def _head(self, status: int, kind: str | None = None, length: int = 0, app: bool = False) -> None:
         self.send_response(status)
         if kind:
             self.send_header("Content-Type", f"{kind}; charset=utf-8" if kind.startswith("text/") else kind)
             self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
         # Other websites can't put the pages in a frame, load the files or have their kind guessed.
-        self.send_header("Content-Security-Policy", policy)
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'" if app else POLICY)
+        if app:     # or a song page could open this one and read the secret from its window
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()

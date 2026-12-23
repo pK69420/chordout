@@ -129,6 +129,8 @@ Songs go to `~/Music/chordout`, which is made if it is missing. For another fold
 - A file can be up to 1 GB. The limits on length and format are the same as for the command, and are checked when you add it.
 - Only this Mac can reach the page, and other websites can't use it. Another account on the same Mac could open it while
   the app runs.
+- Only put song folders in it that you made or trust. A song's player is a web page, so a folder from someone else can
+  hold one that reads your other songs and sends them away.
 - The address stays the same unless another program uses it. A page left open says when the app was stopped, and
   works again by itself once it is started at the same address.
 - Only one app can run for each folder. Two apps for two folders can convert at the same time, which can take 16 GB of
