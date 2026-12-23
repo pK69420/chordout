@@ -2,14 +2,13 @@
 
 Turns an MP3 into a bar-by-bar chord sheet with detailed chords (Cmaj7, Am9), with
 the sung melody as a second line of notes. Also makes LilyPond sheet music, a browser
-player that plays any section on a simple piano sound, a MIDI melody, and the isolated
-voice and instrumental as audio.
+player that scrolls the chords and notes in time with the recording or a simple piano sound,
+a MIDI melody, and the isolated voice and instrumental as audio.
 
 - Design: `docs/superpowers/specs/2026-12-23-chord-sheet-design.md`
 - Plan: `docs/superpowers/plans/2026-12-23-chord-sheet.md`
 
 **Status:** the first version is built: chord sheet, separated audio, melody, sheet music and player.
-**Next feature:** play-along with the original recording. It needs its own design first.
 
 The melody has two versions: detailed (keeps quick slides and ornaments) and simple (easier to follow, the default).
 `transcribe` in `melody.py` makes both from one pitch track; they differ in how long a pitch must hold.
@@ -48,4 +47,4 @@ HTML file with plain JS and Web Audio.
 - Simplify detailed chords to major/minor to look more accurate.
 - Commit audio files.
 - Add JS libraries, a server or network requests to the player.
-- Add live transcription, instrument sorting or play-along without a new design.
+- Add live transcription or instrument sorting without a new design.

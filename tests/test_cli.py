@@ -1,4 +1,5 @@
 import base64
+import io
 import json
 import webbrowser
 from pathlib import Path
@@ -83,6 +84,11 @@ def no_models(monkeypatch):
     monkeypatch.setattr(models, "track_pitch", lambda audio, sr: pytest.fail("nobody sings"))
 
 
+def page_data(mp3):
+    page = (mp3.parent / "เพลง v1.2" / "player.html").read_text(encoding="utf-8")
+    return json.loads(page.partition('id="data">')[2].partition("</script>")[0])
+
+
 def wav(path, seconds=6.0, level=0.5):
     t = np.arange(int(22050 * seconds)) / 22050
     soundfile.write(path, level * np.sin(2 * np.pi * 440 * t), 22050)
@@ -132,13 +138,27 @@ def test_player_has_both_versions_and_their_sheets(mp3_with_scoop, monkeypatch):
         return [f"<svg>{name}</svg>"]
     monkeypatch.setattr(cli, "engrave", draw)
     main([str(mp3_with_scoop)])
-    page = (mp3_with_scoop.parent / "เพลง v1.2" / "player.html").read_text(encoding="utf-8")
-    data = json.loads(page.partition('id="data">')[2].partition("</script>")[0])
+    data = page_data(mp3_with_scoop)
     assert [e["midi"] for e in data["simple"]["events"] if e["part"] == "melody"] == [60]
     assert [e["midi"] for e in data["detailed"]["events"] if e["part"] == "melody"] == [59, 60]
-    images = [page.index(base64.b64encode(f"<svg>{name}</svg>".encode()).decode())
-              for name in ("sheet", "sheet-detailed")]
-    assert images == sorted(images)
+    folder = mp3_with_scoop.parent / "เพลง v1.2"
+    for version, name in (("simple", "sheet"), ("detailed", "sheet-detailed")):
+        assert base64.b64decode(data["sheets"][version]["svgs"][0]) == f"<svg>{name}</svg>".encode()
+        assert base64.b64decode(data["sheets"][version]["pdf"]) == (folder / f"{name}.pdf").read_bytes()
+
+
+def test_player_has_the_recording_in_time(mp3, monkeypatch):
+    clicks = np.zeros((2, 2, 44100), "float32")
+    clicks[0, :, 10000] = clicks[1, :, 30000] = .9
+    song = small_song(mp3.stem, [Note(0.0, 0.5, 60)])
+    monkeypatch.setattr(cli, "analyse", lambda p: (song, *clicks, 44100))
+    main([str(mp3)])
+    data = page_data(mp3)
+    assert data["length"] == 1
+    for name, click in (("vocals", 10000), ("instrumental", 30000)):
+        audio, sr = soundfile.read(io.BytesIO(base64.b64decode(data["audio"][name])))
+        assert sr == 44100 and audio.shape == (44100, 2)
+        assert abs(int(np.abs(audio[:, 0]).argmax()) - click) < 44      # 1 ms
 
 
 def test_simple_and_detailed_melody_in_their_files(mp3_with_scoop):
@@ -182,8 +202,9 @@ def test_no_singing_skips_midi_and_says_so(mp3_without_notes, capsys):
     assert {p.name for p in (mp3_without_notes.parent / "เพลง v1.2").iterdir()} == {
         "chords.txt", "song.json", "sheet.ly", "sheet.pdf", "vocals.wav", "instrumental.wav",
         "player.html"}
-    page = (mp3_without_notes.parent / "เพลง v1.2" / "player.html").read_text(encoding="utf-8")
-    assert '"detailed": null' in page
+    data = page_data(mp3_without_notes)
+    assert data["detailed"] is None
+    assert list(data["audio"]) == ["instrumental"]
     assert "No singing found" in capsys.readouterr().out
 
 
@@ -367,6 +388,7 @@ def test_no_bars_skips_sheet_music(mp3_without_bars, monkeypatch, capsys):
     monkeypatch.setattr(cli, "engrave", lambda *args: pytest.fail("should not run"))
     assert main([str(mp3_without_bars)]) == 0
     assert "No bars found" in capsys.readouterr().out
+    assert page_data(mp3_without_bars)["sheets"] == {}
 
 
 @pytest.mark.parametrize("broken", ["sheet", "sheet-detailed"])
@@ -382,6 +404,7 @@ def test_lilypond_failure_on_one_version_keeps_the_rest(mp3, monkeypatch, capsys
     pdfs = {"sheet.pdf", "sheet-detailed.pdf"}
     assert {"chords.txt", "sheet.ly", "sheet-detailed.ly", "melody.mid"} <= names
     assert names & pdfs == pdfs - {f"{broken}.pdf"}
+    assert list(page_data(mp3)["sheets"]) == [{"sheet": "detailed", "sheet-detailed": "simple"}[broken]]
     err = capsys.readouterr().err
     assert "sheet music" in err and f"{broken}.pdf" in err
     assert len(err.splitlines()) == 1

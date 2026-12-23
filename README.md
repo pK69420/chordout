@@ -2,7 +2,7 @@
 
 Turns a song into a bar-by-bar chord sheet with detailed chords such as Cmaj7 and Am9.
 It also writes down the sung melody, prints both as sheet music, separates the voice from the instruments, and makes
-a page that plays any section of the song on a simple piano sound.
+a page to play along with: the chords and sung notes scroll past in time with the recording or a simple piano sound.
 
 It runs on Apple Silicon Macs. Your audio stays on the Mac. The first run downloads two models.
 After that it works offline. When online, it checks huggingface.co for a newer voice model.
@@ -22,7 +22,7 @@ This creates a folder `My Song/` beside the MP3 and opens its `player.html` in y
 
 | File | Contents |
 |---|---|
-| `player.html` | the player: the chords, the notes, the sheet music and a piano sound in one page. It works offline |
+| `player.html` | the player: the scrolling chords and notes, the recording, a piano sound and the sheet music in one page of 5 to 10 MB. It works offline |
 | `chords.txt` | the chord sheet: four bars per row, a dot for each beat on which the chord continues, with the sung notes (simple melody) below |
 | `sheet.pdf` | sheet music: the simple melody on a staff, with chord names above. A bar without singing has one slash per beat |
 | `sheet-detailed.pdf` | the same with the detailed melody |
@@ -42,17 +42,26 @@ eighth notes, while `sheet-detailed.pdf` keeps sixteenths. `melody.mid`, the Voi
 
 ### The player
 
-- Click a first and a last bar to pick a section, in either order. A third click starts over. With
-  nothing picked, Play covers the whole song. Picking bars stops the sound.
-- **Simple / Detailed** changes the notes under the bars, the melody you hear and the sheet music.
-  You can switch while it plays.
-- **Loop** repeats the section. **Melody** and **Chords** turn each part on or off.
-- The P key plays and stops. Everything else works from the keyboard too.
+- The song moves past a fixed line. What touches the line is what you hear: the chord and the sung note
+  there light up. Chords are as wide as they last, and higher notes sit higher.
+- **Sound**, one of five: **Backing track** (no voice), **Original song**, **Piano melody**, **Voice only**
+  or **No sound**. You can change it while it plays. The recording loads when you first choose it.
+  With the piano, **Melody** and **Chords** turn each part on or off.
+- Drag or scroll the strip sideways to look ahead or back, and click a point to play from there.
+  Pause keeps your place. The button beside Play goes back to the start.
+- Under the strip is the whole song. Click a first and a last bar to pick a section, in either order.
+  A third click starts over. With nothing picked, Play covers the whole song. Picking bars stops the sound.
+  Clicking the strip outside the section goes back to the whole song.
+- **Loop** repeats the section.
+- **Simple / Detailed** changes the notes on the strip, the piano melody and the sheet music, also while it plays.
+- **Sheet music**, at the top right, opens the pages beside the strip, with **Download PDF**. Escape closes it.
+- The P key plays and pauses. On the strip, the arrow keys go to the next or previous bar, and Home and End
+  to the first and last. Everything else works from the keyboard too.
+- If your Mac is set to reduce motion, the strip steps from bar to bar instead of scrolling.
 - Bars have the same numbers as in the sheet music.
-- It plays a piano-like tone, not the recording.
 
 If nobody sings, there is no Voice line, no MIDI file and only one sheet. The staff then has slashes only,
-and the player has no Melody or version switch.
+and the player offers Original song, Piano chords and No sound.
 If no bars are found, there is no sheet music, and you pick chords instead of bars in the player.
 If LilyPond fails, you get a warning naming the missing PDF, and every other file.
 

@@ -17,7 +17,6 @@ Working assumption, offered to the user and not corrected: it is for learning an
 
 ## Non-goals for this version
 
-- Playing along with the original recording: the next feature, see "Next: play-along".
 - Live transcription, sorting notes by instrument, sheet music for anything but the sung melody and chords.
 - Finding verses and choruses automatically. A section is any run of bars the user picks **(call)**.
 - Loading an MP3 from inside the app. The command does the conversion and the app opens the result **(call)**.
@@ -57,18 +56,29 @@ Each dot is a beat on which the chord continues. The voice line lists each bar's
 
 `player.html`:
 
-    My Song      Key: C (estimated)   Tempo: 92
-    [Play]  Version (o) Simple ( ) Detailed  [ ] Loop  [x] Melody  [x] Chords   Bars 2-3 [Whole song]
+    My Song      Key: C (estimated)   Tempo: 92                                  [Sheet music]
+    [Play] [|<] [ ] Loop  (Backing track|Original song|*Piano melody*|Voice only|No sound)
+                          [x] Melody [x] Chords  (*Simple*|Detailed)
+              v
+    1         |    .    .    .   2    .    .    .    3    .    .    .
+    [ Am9     |                ] [ Cmaj7           ] [ Fmaj7  ] [ G7   ]
+        [E4]  |    [G4]                [B4]
+              |          [A4 ]            [G4 ]         [A4  ]
+              ^ the "now" line; the song moves past it, right to left
+    Bars 2-3  [Whole song]   Click a first and a last bar to pick a section
+    | 1 Am9 . . . | 2 Cmaj7 . . . | 3 Fmaj7 . G7 . | 4 C . . . |
 
-    | Am9        |#Cmaj7      #|#Fmaj7 G7    #| C          |
-    | E4 G4 A4   |#B4 G4      #|#A4 C5       #| B4         |
-                   click a first and a last bar to pick a section
+**Play-along (user request).** The strip is the main view, to scale in time. The current chord and note light up and what has been played fades. Position comes from the audio clock on every frame, so sound and picture can't drift apart. The strip can be dragged or scrolled when stopped, and a click plays from there. With reduced motion it steps by bar.
 
-    (sheet music below)
+**Sound (user request).** One of five: backing track, original song, piano melody, voice only, or no sound. The separated voice and instrumental are in the page as MP3 and are decoded when first chosen. Both run on the piano's clock and are only turned up or down, so changing the sound keeps the place.
 
-With nothing picked, Play covers the whole song. The bar being played is highlighted. Picking bars stops the sound.
+**The bars under the strip (call).** The strip shows about four bars; the overview shows the whole song and is where sections are picked. The sung notes are left out there, because the strip has them.
 
-**Simple and detailed (user request).** The detailed melody keeps quick slides and ornaments as notes. In the simple one a pitch must hold longer to become a note, so most of them join the note beside them; its sheet rounds to eighth notes. The switch opens on Simple and changes the notes under the bars, the melody sound and the sheet music together, also while playing. A song without singing has no switch.
+**Sheet music (user request).** A button at the top right opens the pages of the current version beside the strip, or over it in a narrow window, with a button that saves the PDF. It is closed at first.
+
+With nothing picked, Play covers the whole song. Picking bars stops the sound. Pause keeps the place.
+
+**Simple and detailed (user request).** The detailed melody keeps quick slides and ornaments as notes. In the simple one a pitch must hold longer to become a note, so most of them join the note beside them; its sheet rounds to eighth notes. The switch opens on Simple and changes the notes on the strip, the melody sound and the sheet music together, also while playing. A song without singing has no switch.
 
 ## Approaches considered
 
@@ -125,7 +135,7 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
    - The simple sheet rounds to eighth notes instead.
    - Low voices use the treble clef that sounds an octave down.
    - Known limits: triplets and swing come out as the nearest sixteenths, and 6/8 songs may be written in another time signature.
-8. **Player:** one HTML page holding the song data, the drawn sheet music and the playback code. Chords play as block chords with a bass note, the melody as single notes. It holds both versions of the melody. It never uses the network.
+8. **Player:** one HTML page. All its data is in one JSON block: the song, the recording as MP3, and the sheet music as drawings and PDF. It is 5 to 10 MB. Chords play as block chords with a bass note, the melody as single notes. It holds both versions of the melody. It never uses the network.
 
 ## When things go wrong
 
@@ -144,7 +154,7 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
 - **Automated tests** for our own logic: chord-name translation, beat snapping, note splitting (from synthetic tones of known pitch), sheet layout, note rounding, the LilyPond script, chord pitches and the player's data. No model downloads in these tests.
 - **Accuracy check:** about three songs whose chords the user knows, compared bar by bar, with root, chord type and bar position scored separately. The user judges whether it is good enough to use.
 - **Sheet music:** LilyPond draws every chord type and a test song without warnings.
-- **Player:** checked in a real browser: pick a section, play, loop, mute each part, stop.
+- **Player:** playback logic runs in Node against a pretend audio clock, as part of the tests. Scrolling, sound and look are checked in a real browser.
 
 ## Order of work
 
@@ -153,10 +163,6 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
 3. Separation, vocal notes, MIDI and the Voice line.
 4. LilyPond sheet music.
 5. The player.
-
-## Next: play-along
-
-The next feature grows the player into a play-along screen in the spirit of Simply Piano and guitar chord apps: the original recording plays while the chords and sung notes move with it, and the voice or the band can be muted. It gets its own design first. `song.json` and the two separated audio files already hold what it needs.
 
 ## Left to the builder
 

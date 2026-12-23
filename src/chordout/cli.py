@@ -1,6 +1,7 @@
 """The `chordout` command: analyse one song and write its folder."""
 
 import argparse
+import io
 import json
 import os
 import shutil
@@ -118,6 +119,13 @@ def _engrave_all(scripts: dict[str, str], folder: Path) -> dict[str, list[str]]:
     return pages
 
 
+def _mp3(audio: np.ndarray, sr: int) -> bytes:
+    """At a variable bit rate, about 100 to 140 kbit/s for stereo."""
+    file = io.BytesIO()
+    soundfile.write(file, audio.T, sr, format="MP3", bitrate_mode="VARIABLE", compression_level=.5)
+    return file.getvalue()
+
+
 def save(
     song: Song, vocals: np.ndarray, instrumental: np.ndarray, sr: int, folder: Path
 ) -> None:
@@ -142,8 +150,15 @@ def save(
             if song.notes:
                 scripts["sheet-detailed"] = to_lilypond(song)
             pages = _engrave_all(scripts, out)
-        page = player_html(simple, pages.get("sheet", []), song if song.notes else None,
-                           pages.get("sheet-detailed"))
+        sheets = {
+            version: {"svgs": pages[name], "pdf": (out / f"{name}.pdf").read_bytes()}
+            for version, name in (("simple", "sheet"), ("detailed", "sheet-detailed")) if name in pages
+        }
+        # Without singing, the vocals hold only faint leftovers.
+        recording = {"instrumental": instrumental} | ({"vocals": vocals} if song.notes else {})
+        page = player_html(simple, song if song.notes else None, sheets,
+                           {name: _mp3(audio, sr) for name, audio in recording.items()},
+                           instrumental.shape[1] / sr)
         (out / "player.html").write_text(page, encoding="utf-8")
         out.rename(folder)
 
