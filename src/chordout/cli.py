@@ -19,7 +19,7 @@ import soundfile
 
 from chordout import models
 from chordout.lily import EIGHTH, engrave, to_lilypond
-from chordout.melody import has_singing, simplify, transcribe, write_midi
+from chordout.melody import has_singing, transcribe, write_midi
 from chordout.names import chord_pitches, estimate_key
 from chordout.player import player_html
 from chordout.sheet import even_bars, even_beats, has_bars, render_sheet
@@ -96,11 +96,11 @@ def analyse(path: Path) -> tuple[Song, np.ndarray, np.ndarray, int]:
     tempo = float(60 / np.median(np.diff(beats))) if len(beats) > 1 else None
     _say("Estimating key...")
     key, flats = estimate_key(_chord_tones(chords))
-    notes = []
+    notes, simple = [], []
     if has_singing(vocals, instrumental):
         _say("Writing down the melody...")
-        notes = transcribe(vocals.mean(axis=0), stem_sr)
-    song = Song(path.stem, key, flats, tempo, beats, downbeats, chords, notes)
+        notes, simple = transcribe(models.track_pitch(vocals.mean(axis=0), stem_sr))
+    song = Song(path.stem, key, flats, tempo, beats, downbeats, chords, notes, simple)
     return song, vocals, instrumental, stem_sr
 
 
@@ -125,10 +125,11 @@ def save(
     with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".chordout-") as temporary:
         out = Path(temporary) / "out"
         out.mkdir()
-        simple = replace(song, notes=simplify(song.notes))
+        simple = replace(song, notes=song.simple)
         (out / "chords.txt").write_text(render_sheet(simple), encoding="utf-8")
-        both = asdict(song) | {"simple_notes": [asdict(note) for note in simple.notes]}
-        data = json.dumps(both, ensure_ascii=False, indent=1, allow_nan=False)
+        fields = asdict(song)
+        fields["simple_notes"] = fields.pop("simple")
+        data = json.dumps(fields, ensure_ascii=False, indent=1, allow_nan=False)
         (out / "song.json").write_text(data + "\n", encoding="utf-8")
         if song.notes:
             write_midi(simple.notes, song.tempo, out / "melody.mid")

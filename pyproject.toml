@@ -10,6 +10,7 @@ dependencies = [
     "numpy>=2.5.5",
     "pretty-midi>=0.2.11.post0",
     "soundfile>=0.14.0",
+    "swift-f0[audio]>=0.3.0",
     # 2.16 can no longer safely load the old checkpoints in lv-chordia.
     "torch<2.16",
 ]

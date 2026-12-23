@@ -1,6 +1,6 @@
 """What we know about a song. All times are in seconds."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -26,4 +26,5 @@ class Song:
     beats: list[float]
     downbeats: list[float]
     chords: list[Chord]
-    notes: list[Note]
+    notes: list[Note]  # the detailed melody
+    simple: list[Note] = field(default_factory=list)  # the simple melody

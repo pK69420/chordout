@@ -12,12 +12,13 @@ voice and instrumental as audio.
 **Next feature:** play-along with the original recording. It needs its own design first.
 
 The melody has two versions: detailed (every note heard) and simple (easier to follow, the default).
-`simplify` in `melody.py` makes the simple one from the detailed one.
+`transcribe` in `melody.py` makes both from one pitch track; they differ in how long a pitch must hold.
 
 ## Tech stack
 
 Python 3.12 and `uv`, on Apple Silicon. `lv-chordia` (chords), `beat-this` (beats and
-bars), `demucs` (voice separation), `librosa` (pitch, key), `pretty_midi`, `pytest`.
+bars), `demucs` (voice separation), `swift-f0` (sung pitch and note splitting), `librosa`
+(reading audio), `pretty_midi`, `pytest`.
 LilyPond 2.26 from Homebrew (the PyPI package is old and Intel-only). The player is one
 HTML file with plain JS and Web Audio.
 
@@ -30,7 +31,7 @@ HTML file with plain JS and Web Audio.
 
 ## Conventions
 
-- Only `src/chordout/models.py` imports the three model packages, inside functions.
+- Only `src/chordout/models.py` imports the four model packages, inside functions.
 - Naming, layout, note-splitting and LilyPond script writing are pure functions. Write their tests first.
 - All times are in seconds.
 - Work on the `chord-sheet` branch, not `main`.

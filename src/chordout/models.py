@@ -1,7 +1,9 @@
-"""The three pretrained models. Each is imported inside its function because they load slowly."""
+"""The four pretrained models. Each is imported inside its function because they load slowly."""
 
 import io
 import logging
+import math
+import os
 import sys
 import warnings
 from contextlib import redirect_stderr
@@ -10,6 +12,9 @@ from pathlib import Path
 import numpy as np
 
 from chordout.song import Chord
+
+# swift-f0's onnxruntime reports usage to Microsoft unless this is set before it is imported.
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
 
 def recognise_chords(path: Path) -> list[Chord]:
@@ -57,3 +62,19 @@ def separate(path: Path) -> tuple[np.ndarray, np.ndarray, int]:
     _, stems = separator.separate_tensor(wav)
     vocals = stems.pop("vocals")
     return vocals.numpy(), sum(stems.values()).numpy(), separator.samplerate
+
+
+def track_pitch(audio: np.ndarray, sr: int):
+    """Pitch, confidence and loudness of mono audio every 16 ms, as swift-f0's PitchResult."""
+    from swift_f0 import SwiftF0
+
+    return SwiftF0().detect(audio, sr)
+
+
+def split_notes(pitch, hold_ms: float) -> list[tuple[float, float, float]]:
+    """Start, end and unrounded MIDI pitch of each note in a `track_pitch` result."""
+    from swift_f0 import segment_notes
+
+    # Rounded to the ms, or float error makes touching notes overlap.
+    return [(round(note.start, 3), round(note.end, 3), 69 + 12 * math.log2(note.pitch_hz / 440))
+            for note in segment_notes(pitch, pitch_hold_ms=hold_ms)]

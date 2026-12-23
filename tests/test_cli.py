@@ -7,15 +7,16 @@ import numpy as np
 import pretty_midi
 import pytest
 import soundfile
+from swift_f0 import PitchResult
 
 from chordout import cli, models
 from chordout.cli import main
 from chordout.song import Chord, Note, Song
 
 
-def small_song(title, notes):
+def small_song(title, notes, simple=None):
     return Song(title, "C", False, 120.0, [0.0, 0.5, 1.0, 1.5], [0.0],
-                [Chord(0.0, 2.0, "C:maj")], notes)
+                [Chord(0.0, 2.0, "C:maj")], notes, notes if simple is None else simple)
 
 
 def stems(seed=0):   # vocals and instrumental, one second of stereo noise each
@@ -41,13 +42,13 @@ def fake_engrave(ly, folder, name="sheet"):
     return ["<svg/>"]
 
 
-# A scoop up to middle C: two notes as sung, one when simplified.
-SCOOP = [Note(0.0, 0.1, 59), Note(0.1, 0.5, 60)]
+# A scoop up to middle C: two notes in the detailed melody, one in the simple one.
+SCOOP = [Note(0.0, 0.1, 59), Note(0.1, 0.5, 60)], [Note(0.0, 0.5, 60)]
 
 
 @pytest.fixture
 def mp3_with_scoop(mp3, monkeypatch):
-    monkeypatch.setattr(cli, "analyse", lambda p: (small_song(p.stem, SCOOP), *stems(), 44100))
+    monkeypatch.setattr(cli, "analyse", lambda p: (small_song(p.stem, *SCOOP), *stems(), 44100))
     return mp3
 
 
@@ -79,6 +80,7 @@ def no_models(monkeypatch):
     monkeypatch.setattr(models, "recognise_chords", lambda path: [])
     monkeypatch.setattr(models, "find_beats", lambda audio, sr: ([], []))
     monkeypatch.setattr(models, "separate", lambda path: (*stems() * [[[0]], [[1]]], 44100))
+    monkeypatch.setattr(models, "track_pitch", lambda audio, sr: pytest.fail("nobody sings"))
 
 
 def wav(path, seconds=6.0, level=0.5):
@@ -145,6 +147,7 @@ def test_simple_and_detailed_melody_in_their_files(mp3_with_scoop):
     data = json.loads((folder / "song.json").read_text(encoding="utf-8"))
     assert [n["midi"] for n in data["notes"]] == [59, 60]
     assert data["simple_notes"] == [{"start": 0.0, "end": 0.5, "midi": 60}]
+    assert "simple" not in data
     voice = (folder / "chords.txt").read_text(encoding="utf-8").partition("Voice")[2]
     assert "C4" in voice and "B3" not in voice
     for name, pitches in (("melody", [60]), ("melody-detailed", [59, 60])):
@@ -258,18 +261,27 @@ def test_analyse_gives_models_mono_audio_and_takes_tempo_from_beats(tmp_path, no
 
 
 def test_analyse_transcribes_the_voice(tmp_path, no_models, monkeypatch):
-    a4 = np.tile(.5 * np.sin(2 * np.pi * 440 * np.arange(44100) / 44100), (2, 1))
-    c4 = np.tile(.5 * np.sin(2 * np.pi * 261.63 * np.arange(44100) / 44100), (2, 1))
-    monkeypatch.setattr(models, "separate", lambda path: (a4, c4, 44100))
+    voice, band = stems()
+    monkeypatch.setattr(models, "separate", lambda path: (voice, band, 44100))
+
+    def track(audio, sr):
+        assert audio == pytest.approx(voice.mean(axis=0)) and sr == 44100
+        frames = np.ones(60)
+        midi = np.repeat([69, 70, 69], [26, 8, 26])     # a quick ornament on A4
+        return PitchResult(np.arange(60) * .016, 440 * 2 ** ((midi - 69) / 12), frames, -20 * frames)
+
+    monkeypatch.setattr(models, "track_pitch", track)
     song, vocals, instrumental, sr = cli.analyse(wav(tmp_path / "tone.wav"))
-    assert [n.midi for n in song.notes] == [69]
-    assert vocals is a4 and instrumental is c4 and sr == 44100
+    assert [n.midi for n in song.notes] == [69, 70, 69]
+    assert [n.midi for n in song.simple] == [69]
+    assert vocals is voice and instrumental is band and sr == 44100
 
 
 def test_analyse_skips_the_melody_of_faint_leakage(tmp_path, no_models, monkeypatch):
     tone = np.tile(.5 * np.sin(2 * np.pi * 440 * np.arange(44100) / 44100), (2, 1))
     monkeypatch.setattr(models, "separate", lambda path: (tone * .003, tone, 44100))
-    assert cli.analyse(wav(tmp_path / "tone.wav"))[0].notes == []
+    song = cli.analyse(wav(tmp_path / "tone.wav"))[0]
+    assert song.notes == song.simple == []
 
 
 @pytest.mark.parametrize("error", [None, RuntimeError])

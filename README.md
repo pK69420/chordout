@@ -33,10 +33,10 @@ This creates a folder `My Song/` beside the MP3 and opens its `player.html` in y
 | `vocals.wav` | the voice alone |
 | `instrumental.wav` | everything except the voice |
 
-The **detailed** melody is every note chordout heard. The **simple** one is easier to follow. In
-the sound (`melody.mid`), the Voice line and the sheet, it leaves out short stray leaps, folds a
-quick slide or ornament into a held note beside it, and joins a note that this split in two.
-Repeated notes and fast runs stay as sung. On the page only, `sheet.pdf` also rounds notes to
+The **detailed** melody has quick slides and ornaments as notes of their own. The **simple** one is
+easier to follow: a pitch must hold about twice as long to become a note, so most slides and
+ornaments become part of the note beside them. Repeated notes and most fast runs stay as sung. Both leave
+out short, far leaps where the pitch was unsure. On the page only, `sheet.pdf` also rounds notes to
 eighth notes, while `sheet-detailed.pdf` keeps sixteenths. `melody.mid`, the Voice line and
 `simple_notes` keep the real timing.
 
@@ -70,9 +70,11 @@ If the folder already exists, chordout stops and leaves it alone.
 - Silent files are refused.
 - The melody is an estimate too. Slides and ornaments can add short extra notes to the detailed
   version. The simple version can lose a quick note that was really meant.
+- A wrong high or low note can still slip in, and a real one that is short and unclear can be left out.
 - Repeated notes on one pitch with no gap between them become one long note.
 - The melody is one line. Harmonies and backing vocals can confuse it.
 - Notes follow the singer's own tuning, so a singer far off pitch can come out a semitone too high or low.
+  Rap and speech have no tuning to follow, so their notes are only roughly right.
 - The detailed sheet rounds notes to the nearest sixteenth, and closes gaps of one sixteenth between
   notes. The simple sheet rounds to the nearest eighth and keeps every eighth rest. Triplets and swing come out as sixteenths or eighths, and 6/8 songs may get another time signature. If two
   notes round to the same start, only the longer is printed, so the simple sheet can leave out

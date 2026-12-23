@@ -68,7 +68,7 @@ Each dot is a beat on which the chord continues. The voice line lists each bar's
 
 With nothing picked, Play covers the whole song. The bar being played is highlighted. Picking bars stops the sound.
 
-**Simple and detailed (user request).** The detailed melody is every note heard. The simple one leaves out short stray leaps and folds quick slides into the held note beside them; its sheet rounds to eighth notes. The switch opens on Simple and changes the notes under the bars, the melody sound and the sheet music together, also while playing. A song without singing has no switch.
+**Simple and detailed (user request).** The detailed melody keeps quick slides and ornaments as notes. In the simple one a pitch must hold longer to become a note, so most of them join the note beside them; its sheet rounds to eighth notes. The switch opens on Simple and changes the notes under the bars, the melody sound and the sheet music together, also while playing. A song without singing has no switch.
 
 ## Approaches considered
 
@@ -108,10 +108,13 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
 2. **Beats and bars:** `beat-this`, which returns beats and downbeats in seconds. Where the model mixed two beat levels, long gaps are split so the beats are even, but never faster than 140 BPM. Two half bars in a row become one bar. Tempo is 60 / median beat gap.
 3. **Separation:** `demucs`, default `htdemucs` model. The instrumental is the sum of the non-vocal stems.
 4. **Vocal to MIDI (our code):**
-   - `librosa.pyin` on the voice gives pitch and voiced/unvoiced per frame.
-   - Smooth out vibrato and slides, round to semitones, split when the pitch changes or the voice stops, and drop very short notes.
+   - `swift-f0` on the voice gives pitch, confidence and loudness every 16 ms. Its model ships in the package (MIT licence). It replaced `librosa.pyin`, which was off the beat and weak on high and low notes.
+   - Ignore pitch where the voice track is only faint leakage.
+   - `swift-f0` also splits the pitch into notes. A new pitch must hold for about 50 ms in the detailed melody and 120 ms in the simple one; a leap needs half of that.
+   - Remove the singer's overall tuning offset, then round to semitones. If the notes don't agree on an offset (rap, speech), remove none.
+   - Drop fake leaps: notes under 0.2 s, 8 or more semitones from the notes around them, where the pitch was unsure. Confident high notes stay.
    - Write MIDI with `pretty_midi`, which `lv-chordia` already installs.
-   - Repeated notes sung on one pitch without a gap will merge into one. Accept this and state it as a known limit.
+   - Repeated notes sung on one pitch without a gap will merge into one. Accept this and state it as a known limit. A short real leap with an unsure pitch can be dropped, and a confident wrong one can stay.
 5. **Key:** correlate how long each note sounds in the recognised chords with major and minor key profiles. Used for the header and to choose sharps or flats (Bb rather than A#).
 6. **Layout (our code):** snap chord changes to the nearest beat. If two land on one beat, keep the one lasting longer. Translate labels such as `A:min9` to `Am9`, and slash degrees such as `C:maj/3` to `C/E`. No chord prints as `N.C.`.
 7. **Sheet music:** LilyPond 2.26, installed with `brew install lilypond`. (The PyPI package is an old Intel-only build.)
@@ -157,4 +160,4 @@ The next feature grows the player into a play-along screen in the spirit of Simp
 
 ## Left to the builder
 
-Smoothing window, minimum note length, internal file layout, and progress messages.
+Internal file layout, and progress messages.
