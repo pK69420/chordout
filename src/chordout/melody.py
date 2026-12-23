@@ -85,13 +85,18 @@ def _tuning(notes: list[Sung]) -> float:
     return float(np.angle(angle) / (2 * np.pi)) if abs(angle) >= IN_TUNE else 0.0
 
 
+def _chord_notes(start: float, end: float, chords: list[Chord]) -> set[int]:
+    """Pitch classes of the chord at the middle of a note."""
+    middle = (start + end) / 2
+    label = next((chord.label for chord in chords if chord.start <= middle < chord.end), "N")
+    return {tone % 12 for tone in chord_pitches(label)}
+
+
 def _fitted(notes: list[Sung], key: str, chords: list[Chord]) -> list[Note]:
     """The notes, with a pitch between two semitones written as the one in the key or the chord at that moment."""
     scale, fitted = key_notes(key), []
     for start, end, pitch in notes:
-        middle = (start + end) / 2
-        label = next((chord.label for chord in chords if chord.start <= middle < chord.end), "N")
-        inside = scale | {tone % 12 for tone in chord_pitches(label)}
+        inside = scale | _chord_notes(start, end, chords)
         near = range(round(pitch) - 1, round(pitch) + 2)
         midi = min(near, key=lambda m: abs(m - pitch) + OUTSIDE_SEMITONES * (m % 12 not in inside))
         fitted.append(Note(start, end, midi))
@@ -285,11 +290,14 @@ def transcribe(
     if not simple:
         return [], []
     # From the simple melody for both, because extra ornaments hide what repeats.
-    groups = repeated_bars(simple, bars)
+    groups = repeated_bars(simple, [note.pitch for note in simple], bars)
+
+    def in_chord(note: Note, midi: int) -> bool:
+        return midi % 12 in _chord_notes(note.start, note.end, chords)
 
     def agreed(notes: list[Voiced]) -> list[Note]:
         midis = settle(notes, [note.pitch for note in notes], [_is_clear(note, tuning, pitch) for note in notes],
-                       bars, groups, lambda note, midi: written([(note.start, note.end, midi)])[0].midi)
+                       bars, groups, lambda note, midi: written([(note.start, note.end, midi)])[0].midi, in_chord)
         return [Note(note.start, note.end, midi) for note, midi in zip(notes, midis)]
 
     return agreed(detailed), agreed(simple)

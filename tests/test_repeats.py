@@ -1,3 +1,5 @@
+import pytest
+
 from chordout.repeats import repeated_bars, settle
 from chordout.song import Note
 
@@ -32,57 +34,89 @@ def changed(phrase, *changes):   # (bar, note, pitch), from 0
     return phrase
 
 
+def repeated(notes, starts):   # sung exactly as written
+    return repeated_bars(notes, [float(note.midi) for note in notes], starts)
+
+
 def nearest(note, pitch):
     return round(pitch)
 
 
-def settled(phrases, sung=None, clear=(), write=nearest):
+def no_chord(note, midi):
+    return False
+
+
+def settled(phrases, sung=None, clear=(), write=nearest, in_chord=no_chord):
     """The changes, by index of the note; `sung` has the pitches measured that differ from the written ones."""
     notes = sing(*phrases)
     pitches = [(sung or {}).get(i, float(note.midi)) for i, note in enumerate(notes)]
     found = settle(notes, pitches, [i in clear for i in range(len(notes))],
-                   bars(4 * len(phrases)), repeated_bars(notes, bars(4 * len(phrases))), write)
+                   bars(4 * len(phrases)), repeated_bars(notes, pitches, bars(4 * len(phrases))), write, in_chord)
     return {i: midi for i, (note, midi) in enumerate(zip(notes, found)) if midi != note.midi}
 
 
 def test_bars_of_a_repeated_phrase_belong_together():
-    groups = repeated_bars(sing(PHRASE, OTHER, PHRASE), bars(12))
+    groups = repeated(sing(PHRASE, OTHER, PHRASE), bars(12))
     assert groups[:4] == groups[8:]
     assert len(set(groups)) == 8
 
 
 def test_repeat_can_differ_a_little():
     second = changed(PHRASE, (0, 3, 67), (2, 0, 71), (3, 1, 74))
-    groups = repeated_bars(sing(PHRASE, second), bars(8))
+    groups = repeated(sing(PHRASE, second), bars(8))
     assert groups[:4] == groups[4:]
 
 
 def test_different_phrases_do_not_repeat():
-    assert len(set(repeated_bars(sing(PHRASE, OTHER), bars(8)))) == 8
+    assert len(set(repeated(sing(PHRASE, OTHER), bars(8)))) == 8
+
+
+def shifted(phrase, semitones):
+    return [[(beat, midi + semitones) for beat, midi in notes] for notes in phrase]
+
+
+@pytest.mark.parametrize("semitones", [1, -1])
+def test_phrase_moved_a_semitone_is_no_repeat(semitones):
+    moved = shifted(PHRASE, semitones)
+    assert settled([PHRASE, PHRASE, moved]) == {}
+    groups = repeated(sing(PHRASE, OTHER, moved, OTHER, moved), bars(20))
+    assert groups[8:12] == groups[16:]
+    assert not set(groups[:4]) & set(groups[8:12])
+
+
+def test_move_shows_in_the_measured_pitches_where_the_written_ones_hide_it():
+    # Written in the old key, half of the notes seem to be the same.
+    notes = sing(PHRASE, OTHER, PHRASE)
+    pitches = [note.midi + (i >= 26) * (.55 if i % 2 else 1.4) for i, note in enumerate(notes)]
+    for i, note in enumerate(notes):
+        note.midi += i >= 26 and i % 2 == 0
+    assert notes[26].start == 16.0
+    groups = repeated_bars(notes, pitches, bars(12))
+    assert not set(groups[:4]) & set(groups[8:])
 
 
 def test_same_notes_at_other_places_in_the_bar_do_not_repeat():
     moved = [[(beat + .25, midi) for beat, midi in notes] for notes in PHRASE]
-    assert len(set(repeated_bars(sing(PHRASE, moved), bars(8)))) == 8
+    assert len(set(repeated(sing(PHRASE, moved), bars(8)))) == 8
 
 
 def test_a_few_notes_are_no_phrase():
     lone = [[(1, 67)], [], [], [(3, 67)]]
-    assert len(set(repeated_bars(sing(lone, lone), bars(8)))) == 8
+    assert len(set(repeated(sing(lone, lone), bars(8)))) == 8
 
 
 def test_a_rougher_likeness_does_not_count_beside_a_close_one():
     rough = changed(PHRASE, (0, 0, 60), (1, 1, 60), (2, 2, 60), (3, 3, 60))
-    groups = repeated_bars(sing(PHRASE, PHRASE, OTHER, rough), bars(16))
+    groups = repeated(sing(PHRASE, PHRASE, OTHER, rough), bars(16))
     assert groups[:4] == groups[4:8]
     assert not set(groups[:4]) & set(groups[12:])
-    groups = repeated_bars(sing(PHRASE, rough), bars(8))
+    groups = repeated(sing(PHRASE, rough), bars(8))
     assert groups[:4] == groups[4:]
 
 
 def test_unlike_bar_beside_a_repeat_is_no_part_of_it():
     unlike = changed(PHRASE, (0, 0, 60), (0, 1, 60), (0, 2, 60))
-    groups = repeated_bars(sing(PHRASE, OTHER, unlike), bars(12))
+    groups = repeated(sing(PHRASE, OTHER, unlike), bars(12))
     assert groups[1:4] == groups[9:]
     assert groups[0] != groups[8]
 
@@ -90,7 +124,7 @@ def test_unlike_bar_beside_a_repeat_is_no_part_of_it():
 def test_note_just_before_a_bar_belongs_to_it():
     early = sing(PHRASE, OTHER, PHRASE, late=-.05)
     early[0].start = 0.0
-    groups = repeated_bars(early, bars(12))
+    groups = repeated(early, bars(12))
     assert groups[:4] == groups[8:]
 
 
@@ -108,6 +142,20 @@ def test_one_doubt_at_several_places_is_decided_once():
                    {3: 66.3, 19: 66.7}) == {}
 
 
+def test_own_place_decides_before_the_others():
+    # G at the third note and the last of two repeats, but two of three have F# at the last.
+    a, b, c = (changed(PHRASE, (0, 2, x), (0, 3, y)) for x, y in ((67, 67), (67, 66), (66, 66)))
+    assert settled([a, b, c], {3: 67.4, 19: 66.0, 35: 66.4, 2: 67.4, 18: 67.4, 34: 66.9}) == {3: 66, 34: 67}
+
+
+def test_note_of_its_own_chord_is_not_outvoted_under_other_chords():
+    low = changed(PHRASE, (0, 3, 65))
+    first = lambda note, midi: midi == 65 and 8 < note.start < 10     # only under the changed note
+    assert settled([PHRASE, low, PHRASE], in_chord=first) == {}
+    assert settled([PHRASE, low, PHRASE], in_chord=lambda note, midi: midi == 65) == {19: 66}
+    assert settled([PHRASE, low, PHRASE], in_chord=lambda note, midi: midi == 66) == {19: 66}
+
+
 def test_two_that_disagree_decide_nothing():
     assert settled([PHRASE, changed(PHRASE, (0, 3, 65))], {3: 65.9, 19: 65.4}) == {}
 
@@ -120,6 +168,12 @@ def test_written_and_measured_pitches_must_agree():
 
 def test_two_semitones_are_variation():
     assert settled([PHRASE, changed(PHRASE, (0, 3, 64)), PHRASE]) == {}
+
+
+def test_note_sung_nearer_to_two_semitones_away_is_variation():
+    low = changed(PHRASE, (0, 3, 65))
+    assert settled([PHRASE, low, PHRASE], {19: 64.6}) == {19: 66}
+    assert settled([PHRASE, low, PHRASE], {19: 64.4}) == {}
 
 
 def test_note_between_two_others_is_left_alone():
@@ -141,12 +195,12 @@ def test_each_note_is_written_to_fit_its_own_chord():
 
 
 def test_no_bars_or_notes_change_nothing():
-    assert repeated_bars([], []) == []
-    assert settle(sing(PHRASE), [60.0] * 16, [False] * 16, [], [], nearest) == [n.midi for n in sing(PHRASE)]
-    assert settle([], [], [], bars(8), repeated_bars([], bars(8)), nearest) == []
+    assert repeated([], []) == []
+    assert settle(sing(PHRASE), [60.0] * 16, [False] * 16, [], [], nearest, no_chord) == [n.midi for n in sing(PHRASE)]
+    assert settle([], [], [], bars(8), repeated([], bars(8)), nearest, no_chord) == []
 
 
 def test_notes_outside_the_bars_are_left_alone():
     notes = sing(PHRASE, PHRASE, PHRASE)
-    assert settle(notes, [60.0] * 48, [False] * 48, bars(2), repeated_bars(notes, bars(2)), nearest) == [
+    assert settle(notes, [60.0] * 48, [False] * 48, bars(2), repeated(notes, bars(2)), nearest, no_chord) == [
         n.midi for n in notes]

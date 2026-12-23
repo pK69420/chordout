@@ -67,7 +67,8 @@ is clearly outside the estimated key, each pitch simply goes to the nearest semi
 
 Where a phrase of the melody repeats, the repeats settle a doubtful note together. If they differ on it by one semitone,
 it is written the way most of them have it, provided their measured pitches together say the same. A difference of
-two semitones or more stays, and so does a note held clearly on its own pitch.
+two semitones or more stays, and so does a note held clearly on its own pitch. A phrase that comes back a semitone
+higher or lower, as in a last chorus in a new key, does not count as a repeat of the earlier ones.
 
 The time signature is guessed for the whole song, 3/4 or 4/4, and shown as an estimate. Each note is moved to
 the nearest sixteenth, or to a triplet where a stretch of the song is sung in triplets. If two notes land on the
@@ -176,6 +177,7 @@ If the folder already exists, chordout stops and leaves it alone.
   outside both that was sung a little off is lost the same way, and one sung in tune by accident stays.
 - Small differences between verses can be evened out: where a repeated phrase has a note a semitone higher or lower
   on purpose, it can be written like the other repeats. A mistake that most repeats share can spread to the others.
+  Around a key change of a semitone, a few notes can still be pulled into the old key if the singing is unsteady.
 - Notes are usually moved by less than 50 ms, so small pushes and delays in the singing are lost; `heard` in
   `song.json` and the recording have them. A gap of a sixteenth or less between notes is closed. Swing comes out
   as sixteenths or triplets, and triplet sixteenths as plain ones.

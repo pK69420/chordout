@@ -294,11 +294,11 @@ def test_tuning_is_taken_off_before_the_key():
 VERSE = 67, 71, 69, 66, 64, 67, 69, 71, 72, 71, 67, 62, 74, 71, 69, 67   # four bars of two seconds
 
 
-def verses(*fourth, sung=lambda seconds, midi: np.full(round(seconds / FRAME), midi)):
+def verses(*fourth, chords=(), sung=lambda seconds, midi: np.full(round(seconds / FRAME), midi)):
     """The verse once for each pitch of its fourth note, how that is written, and everything else that is."""
     row = in_a_row(*[(pitch, .5) for last in fourth for pitch in (*VERSE[:3], last, *VERSE[4:])])
     curve = np.concatenate([sung(end - start, midi) for start, end, midi in row])
-    found = melodies(row, pitch=track(curve), voice=quiet(8 * len(fourth)), key="G",
+    found = melodies(row, pitch=track(curve), voice=quiet(8 * len(fourth)), key="G", chords=chords,
                      bars=[2.0 * i for i in range(4 * len(fourth) + 1)])
     for notes in found:
         assert [(n.start, n.end) for n in notes] == [(start, end) for start, end, _ in row]
@@ -309,6 +309,12 @@ def verses(*fourth, sung=lambda seconds, midi: np.full(round(seconds / FRAME), m
 
 def test_repeats_of_a_phrase_agree_on_a_doubtful_note():
     assert verses(66.9, 66.4, 66.8) == [[67, 67, 67]] * 2
+
+
+def test_third_of_the_chord_is_kept_among_repeats_with_another_chord():
+    chords = [Chord(0, 8, "E:min"), Chord(8, 16, "D:maj"), Chord(16, 24, "E:min")]
+    assert verses(66.9, 66.4, 66.8, chords=chords) == [[67, 66, 67]] * 2
+    assert verses(66.9, 66.4, 66.8, chords=[Chord(0, 24, "D:maj")]) == [[67, 67, 67]] * 2
 
 
 def test_clear_variation_between_repeats_stays():
