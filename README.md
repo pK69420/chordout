@@ -19,8 +19,8 @@ You need [uv](https://docs.astral.sh/uv/) and [Homebrew](https://brew.sh/).
 
     uv run chordout "My Song.mp3"
 
-A song of about 3 minutes takes 2 to 3 minutes on an M4 Mac, about half of it for the melody, and up to 6 GB of memory.
-A song without singing takes about a minute.
+A song of about 3 minutes takes about a minute and a half on an M4 Mac, and up to 6 GB of memory. When the Mac is
+busy it can take 4 minutes. A song without singing is faster.
 
 This creates a folder `My Song/` beside the MP3 and opens its `player.html` in your browser:
 
