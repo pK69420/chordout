@@ -61,11 +61,15 @@ starts a new note only where the model is surer of one, and a note under 0.16 s 
 neighbour within 2 semitones, without a new syllable, becomes part of it. Detailed does that only under 0.08 s.
 Both leave out short, far leaps where the pitch was unsure.
 
-A voice slides up into a note, dips inside it and falls away at its end. So a note gets the pitch the voice reaches:
-the middle pitch of the half of the note where it is highest, without the first and last fifth.
+A voice often slides up into a note, dips inside it or falls away at its end. So a note gets the pitch the voice
+reaches: the middle pitch of the half of the note where it is highest, without the first and last fifth. A note that is
+held for most of its time and only rises at its end keeps the held pitch, and one with normal vibrato gets the middle
+of the vibrato.
 
-A pitch outside the key and the chord at that moment is written only if the voice holds it, within a quarter of a
-semitone. Otherwise the note becomes the nearest one that belongs. If too much of the singing is clearly outside the
+A pitch outside the key and the chord at that moment is written only if it is sung clearly: the middle pitch of the
+whole note is within a quarter of a semitone of it, and about half of the note stays within half a semitone. A note
+under about 0.1 s must stay there all the time, and one under 0.08 s is too short to tell. Otherwise the note becomes
+the nearest one that belongs. If too much of the singing is clearly outside the
 estimated key, each pitch simply goes to the nearest semitone.
 
 Where a phrase of the melody repeats, the repeats settle a doubtful note together. If they differ on it by one semitone,
@@ -177,7 +181,9 @@ If the folder already exists, chordout stops and leaves it alone.
 - Notes follow the singer's own tuning, so a singer far off pitch can come out a semitone too high or low.
   Rap and speech have no tuning to follow, so their notes are only roughly right.
 - Blue notes and other pitches meant to lie between two semitones are written as the one in the key or chord. A note
-  outside both that is very short, slid through or sung a little off is lost the same way.
+  outside both that is under 0.08 s, slid through, sung a little off or sung with vibrato wider than about 0.6
+  semitone to each side is lost the same way.
+- Vibrato wider than about 0.6 semitone to each side can put a note under 0.35 s in the key one step too high.
 - A voice that starts above a note and falls into it can be written a note too high.
 - Small differences between verses can be evened out: where a repeated phrase has a note a semitone higher or lower
   on purpose, it can be written like the other repeats. A mistake that most repeats share can spread to the others.

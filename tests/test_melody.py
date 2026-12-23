@@ -248,10 +248,10 @@ def held(row):   # a voice that holds each note
 
 
 def in_g(pitch, curve=None, **kwargs):   # how a pitch among clear notes of G major is written, in both versions
-    row = in_a_row(*IN_G, (pitch, .48), *IN_G)
-    voice = held(row)
-    if curve is not None:
-        voice.pitch_hz[240:270] = track(curve).pitch_hz
+    curve = np.full(30, pitch) if curve is None else np.asarray(curve)
+    row = in_a_row(*IN_G, (pitch, len(curve) * FRAME), *IN_G)
+    clear = np.repeat([midi for midi, _ in IN_G], 30)
+    voice = track(np.concatenate([clear, curve, clear]))
     detailed, simple = pitches(row, pitch=voice, **{"key": "G"} | kwargs)
     assert detailed == simple and len(detailed) == len(row)
     assert detailed[:8] == detailed[9:] == [midi for midi, _ in IN_G]
@@ -280,8 +280,29 @@ def test_pitch_outside_the_key_that_is_not_held_goes_to_one_inside(sung):
     assert in_g(70, sung) == 71
 
 
-def test_vibrato_around_a_note_outside_the_key_stays():
-    assert in_g(70, 70 + .5 * np.sin(2 * np.pi * 5.5 * np.arange(30) * FRAME)) == 70
+@pytest.mark.parametrize("midi, semitones", [(70, .4), (70, .6), (71, .4), (71, .6)])   # outside the key and in it
+@pytest.mark.parametrize("seconds", [.19, .32, .48, .72])
+def test_vibrato_keeps_its_middle_in_and_outside_the_key(midi, seconds, semitones):
+    time = np.arange(round(seconds / FRAME)) * FRAME
+    for phase in np.arange(8) / 8:
+        assert in_g(midi, midi + semitones * np.sin(2 * np.pi * (5.5 * time + phase))) == midi
+
+
+@pytest.mark.parametrize("frames", [5, 6, 7, 8])
+def test_short_note_outside_the_key_stays_if_all_of_it_is_steady(frames):
+    assert in_g(70, [70] * frames) == 70
+
+
+def test_few_sure_pitches_outside_the_key_do_not_decide():
+    row = in_a_row(*IN_G, (71, .48), *IN_G)
+    voice = held(row)
+    voice.pitch_hz[240:246] = track([70] * 6).pitch_hz
+    voice.confidence[246:270] = 0
+    assert pitches(row, pitch=voice, key="G")[0][8] == 71
+
+
+def test_climb_out_of_a_note_outside_the_key_reaches_the_one_in_it():
+    assert in_g(70, [70] * 16 + [72] * 14) == 72
 
 
 @pytest.mark.parametrize("label, sung, written", [
@@ -359,6 +380,11 @@ def test_vibrato_keeps_the_pitch_it_swings_around():
 ])
 def test_note_gets_the_pitch_the_voice_reaches(model, curve, written):
     assert in_g(model, curve) == written
+
+
+@pytest.mark.parametrize("rise", [np.linspace(71, 73, 12), np.linspace(71, 73, 15), [72.4] * 11])
+def test_rise_at_the_end_does_not_change_a_held_note(rise):
+    assert in_g(71, [71] * (30 - len(rise)) + [*rise]) == 71
 
 
 def test_pitch_reached_far_from_the_model_must_be_held():

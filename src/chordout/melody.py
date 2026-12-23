@@ -34,9 +34,10 @@ SHORTEST = 0.05  # seconds; anything shorter is a blip
 EDGE_SECONDS = 0.09
 EDGE_SHARE = 0.2  # of a note, left out at each end, where the voice comes from or goes to another pitch
 SURE = 0.5  # swift-f0's confidence that a frame is sung
-# A voice slides up into a note, dips inside it and falls away at its end, so it is at the note where it is highest.
-# That is this share of the note, long enough to average out vibrato.
+# A voice often slides up into a note, dips inside it or falls away at its end. Then it is at the note where it is
+# highest, for this share of it. Not so where it holds the note for most of its time and only then rises out of it.
 REACHED_SHARE = 0.5
+VIBRATO_SEMITONES = 1.2  # between the lowest and the highest pitch; dips and slides are mostly wider
 # A tracked pitch further than this from the model's own must be held.
 CLOSE_SEMITONES = 1.5
 STEADY_SEMITONES = 0.5
@@ -59,8 +60,11 @@ FAKE_SEMITONES = 8
 FAKE_CONFIDENCE = 0.8
 # A note is clear on a semitone if its pitch is this near.
 CLEAR_SEMITONES = 0.25
+# This share of a note outside the key, and this many frames or all of them, must be near its semitone.
+OUTSIDE_NEAR = 0.45  # vibrato of 0.7 semitones to each side leaves half
+OUTSIDE_FRAMES = 7
 # With more of the singing than this clearly outside the key, the key is wrong for it.
-# Measured: 6% in the right key and 16% and up in most others. The two a fifth away, 6% and 14%, pass too.
+# Measured: 5% in the right key and 18% and up in most others. The two a fifth away, 6% and 14%, pass too.
 OUTSIDE_SHARE = 0.15
 
 
@@ -93,11 +97,23 @@ def _chord_notes(start: float, end: float, chords: list[Chord]) -> set[int]:
 
 
 def _fitted(note: Sung, key: str, chords: list[Chord], tracked: np.ndarray) -> int:
-    """The semitone to write for a note: in the key or the chord at that moment, unless one outside is held clearly."""
+    """The semitone to write for a note: in the key or the chord at that moment, unless one outside is sung clearly.
+
+    `tracked` has all pitches of the note, because a short one has too few without its ends.
+    """
     start, end, pitch = note
-    nearest = round(pitch)
     inside = key_notes(key) | _chord_notes(start, end, chords)
-    if nearest % 12 in inside or abs(pitch - nearest) <= CLEAR_SEMITONES and _is_held(tracked, nearest):
+    if len(tracked) >= STEADY_FRAMES:
+        centre = float(np.median(tracked))
+        sung = round(centre)
+        near = (abs(tracked - sung) <= STEADY_SEMITONES).sum()
+        enough = min(len(tracked), max(OUTSIDE_FRAMES, OUTSIDE_NEAR * len(tracked)))
+        # A voice that reaches another note only came from this one.
+        if (sung % 12 not in inside and near >= enough
+                and abs(centre - sung) <= CLEAR_SEMITONES and abs(pitch - sung) <= CLOSE_SEMITONES):
+            return sung
+    nearest = round(pitch)
+    if nearest % 12 in inside:
         return nearest
     return min((m for m in (nearest - 1, nearest + 1) if m % 12 in inside), key=lambda m: abs(m - pitch))
 
@@ -189,11 +205,12 @@ def _split(notes: list[Sung], attacks: np.ndarray) -> list[Sung]:
     return pieces
 
 
-def _tracked(start: float, end: float, pitch) -> tuple[np.ndarray, int]:
-    """The sure pitches in the middle of a note, and how many frames that middle has."""
-    edge = EDGE_SHARE * (end - start)
+def _tracked(start: float, end: float, pitch, edge_share: float = EDGE_SHARE) -> np.ndarray:
+    """The sure pitches in the middle of a note, or none where fewer than half are sure."""
+    edge = edge_share * (end - start)
     middle = (pitch.timestamps >= start + edge) & (pitch.timestamps < end - edge)
-    return 69 + 12 * np.log2(pitch.pitch_hz[middle & (pitch.confidence > SURE)] / 440), int(middle.sum())
+    sure = middle & (pitch.confidence > SURE)
+    return 69 + 12 * np.log2(pitch.pitch_hz[sure & (2 * sure.sum() >= middle.sum())] / 440)
 
 
 def _is_held(tracked: np.ndarray, midi: float, near: float = STEADY_SEMITONES, share: float = 1) -> bool:
@@ -202,10 +219,15 @@ def _is_held(tracked: np.ndarray, midi: float, near: float = STEADY_SEMITONES, s
 
 
 def _sung_pitch(start: float, end: float, midi: float, pitch, share: float = REACHED_SHARE) -> float:
-    """The median tracked pitch where a note is highest, for that share of it, or `midi` without good evidence."""
-    tracked, frames = _tracked(start, end, pitch)
-    if len(tracked) < max(3, frames / 2):
+    """The median tracked pitch where a note is highest, for that share of it, or `midi` without good evidence.
+
+    A note held at `midi` keeps it, and one that moves no more than vibrato gets the median of all of it.
+    """
+    tracked = _tracked(start, end, pitch)
+    if len(tracked) < 3 or share < 1 and _is_held(tracked, midi, CLEAR_SEMITONES):
         return midi
+    if np.ptp(tracked) <= VIBRATO_SEMITONES:
+        share = 1
     highest = max(sliding_window_view(tracked, ceil(share * len(tracked))), key=np.median)
     found = float(np.median(highest))
     return found if abs(found - midi) <= CLOSE_SEMITONES or _is_held(tracked, found, share=share) else midi
@@ -269,11 +291,10 @@ def transcribe(
     detailed, simple = ([(start, end, midi - tuning) for start, end, midi in notes] for notes in (detailed, simple))
     key_fits = _fits_key(detailed, key)
 
-    def tuned(start: float, end: float) -> np.ndarray:
-        return _tracked(start, end, pitch)[0] - tuning
-
     def written(note: Sung) -> int:
-        return _fitted(note, key, chords, tuned(*note[:2])) if key_fits else round(note[2])
+        if not key_fits:
+            return round(note[2])
+        return _fitted(note, key, chords, _tracked(*note[:2], pitch, edge_share=0) - tuning)
 
     def named(sung: list[Sung], transition: float) -> list[Voiced]:
         notes = [Voiced(start, end, written((start, end, midi)), pitch=midi) for start, end, midi in sung]
@@ -291,7 +312,8 @@ def transcribe(
         return midi % 12 in _chord_notes(note.start, note.end, chords)
 
     def agreed(notes: list[Voiced]) -> list[Note]:
-        clear = [_is_held(tuned(note.start, note.end), note.midi, CLEAR_SEMITONES) for note in notes]
+        clear = [_is_held(_tracked(note.start, note.end, pitch) - tuning, note.midi, CLEAR_SEMITONES)
+                 for note in notes]
         midis = settle(notes, [note.pitch for note in notes], clear, bars, groups,
                        lambda note, midi: written((note.start, note.end, midi)), in_chord)
         return [Note(note.start, note.end, midi) for note, midi in zip(notes, midis)]
