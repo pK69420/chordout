@@ -1,4 +1,3 @@
-import re
 import tracemalloc
 from itertools import accumulate, pairwise
 
@@ -92,11 +91,35 @@ def test_alternating_places_do_not_hide_a_lasting_move():
     assert set(downbeats[:30] + downbeats[-30:]) <= set(got)
 
 
-def test_canon_starts_its_bars_with_the_music():
+def test_many_half_bars_start_with_the_music():
     # The model's downbeats for a recording whose bars are known: often on beat 3, and 22 bars in a row at first.
     beats, downbeats = bars(*[2] * 3, *[4] * 22, *[2] * 102, *[4] * 9, *[2] * 6, *[4] * 13, *[2] * 2, 1)
     assert len(beats) == 403
     assert steady_bars(beats, downbeats, 0.0) == (4, beats[::4])
+
+
+@pytest.mark.parametrize("meter", [3, 4])
+@pytest.mark.parametrize("before", [1, 4, 30])
+@pytest.mark.parametrize("pickup", [0, 1, 2])
+@pytest.mark.parametrize("pause", [5, 6, 7, 8, 23])
+def test_bars_start_afresh_after_a_long_pause(meter, before, pickup, pause):
+    resumed = meter * before - 1 + pause        # the pause starts on the last beat of a bar
+    first = resumed + pickup
+    beats = [float(i) for i in range(first + 4 * meter)]
+    heard = beats[:meter * before] + beats[resumed:]
+    downbeats = beats[:meter * before:meter] + beats[first::meter]
+    _, got = steady_bars(beats, downbeats, 0.0, heard)
+    assert set(downbeats) <= set(got)
+    lengths = [int(b - a) for a, b in pairwise(got)]
+    short = [i for i, length in enumerate(lengths) if length != meter]
+    # Whole bars where they fit. Otherwise one short bar, the last to start in the pause.
+    assert len(short) == (first % meter != 0) and all(resumed - meter < got[i + 1] <= resumed for i in short)
+
+
+def test_a_long_pause_says_nothing_about_the_meter():
+    beats = [float(i) for i in range(27)]
+    heard = [beat for beat in beats if beat % 9 < 5]
+    assert steady_bars(beats, [0.0, 4.0, 9.0, 13.0, 18.0, 22.0], 0.0, heard)[0] == 4
 
 
 def test_downbeat_off_the_beat_takes_the_nearest():

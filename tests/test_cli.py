@@ -16,7 +16,7 @@ from swift_f0 import PitchResult
 from chordout import cli, models
 from chordout.cli import main
 from chordout.lily import steps
-from chordout.sheet import render_sheet
+from chordout.sheet import render_sheet, snap_chords
 from chordout.song import Chord, Note, Song
 
 
@@ -470,6 +470,28 @@ def test_every_note_is_printed(tmp_path, singer, monkeypatch, sung):
     song = cli.analyse(wav(tmp_path / "tone.wav"))[0]
     assert len(song.notes) == len(steps(song.notes, song.beats)) == len(sung)
     assert song.beats[0] >= 0
+
+
+@pytest.mark.parametrize("sung", [True, False])
+def test_what_sounds_in_a_long_pause_stays_in_its_place(tmp_path, no_models, monkeypatch, sung):
+    beats = [*(i / 2 for i in range(8)), *(14.75 + i / 2 for i in range(24))]      # 11.25 s, or 22.5 beats
+    chords = [Chord(2.0 * i, 2.0 * i + 2, label) for i, label in enumerate(["C:maj", "F:maj", "G:7", "A:min"] * 3)]
+    heard = [(i / 2, i / 2 + .4, 60.0 + i % 5) for i in range(45)]
+    monkeypatch.setattr(models, "find_beats", lambda audio, sr: (beats, [0.0, 2.0, *beats[8::4]]))
+    monkeypatch.setattr(models, "recognise_chords", lambda path: chords)
+    if sung:
+        monkeypatch.setattr(models, "separate", lambda path: (np.tile(stems()[0], 24), stems()[1], 44100))
+        monkeypatch.setattr(models, "track_pitch", lambda audio, sr: unsure(60))
+        monkeypatch.setattr(models, "split_notes", lambda *args: ([heard],) * 2)
+    else:
+        monkeypatch.setattr(models, "transcribe_piano", lambda audio, sr: [Note(a, b, int(m)) for a, b, m in heard])
+    song = cli.analyse(wav(tmp_path / "tone.wav"))[0]
+    notes = [*song.notes, *song.right, *song.left]
+    assert len(notes) == len(heard)
+    assert max(abs(note.start - note.heard[0]) for note in notes) < .15
+    changes = [song.beats[beat] for beat in snap_chords(song.chords, song.beats)]
+    assert changes == pytest.approx([chord.start for chord in chords], abs=.26)
+    assert {0.0, 2.0, *beats[8::4]} <= set(song.downbeats)
 
 
 def test_one_beat_is_no_time_signature(tmp_path, no_models, monkeypatch):

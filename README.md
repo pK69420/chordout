@@ -195,6 +195,8 @@ If the folder already exists, chordout stops and leaves it alone.
 - Chords are read from the audio without the voice, and the key is worked out from those chords.
 - Uneven beats are evened out, but never split faster than 140 BPM. The tempo can still be wrong
   (for example half or double) when the beat is hard to hear.
+- A gap of more than four beats in the beats found, such as a long pause, is filled with beats as long as those around
+  it. A bar in it can be short, so that the bars after it start where they were heard.
 - The time signature is 3/4 or 4/4 for the whole song, so 6/8 comes out as one of them. Beat 1 keeps its place
   unless about 10 more bars agree on another. After a 2/4 bar or a slipped beat, the bars are therefore wrong
   if fewer than that follow, or if fewer than about 20 follow before beat 1 returns to its old place.

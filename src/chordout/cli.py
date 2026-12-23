@@ -126,10 +126,10 @@ def analyse(path: Path) -> tuple[Song, np.ndarray, np.ndarray, int]:
     _say("Recognising chords...")
     chords = _chords_of(instrumental, stem_sr)
     _say("Finding beats...")
-    beats, downbeats = models.find_beats(audio, sr)
-    beats = even_beats(beats)
+    heard, downbeats = models.find_beats(audio, sr)
+    beats = even_beats(heard)
     start = next((chord.start for chord in chords if chord.label != "N"), 0)
-    meter, downbeats = steady_bars(beats, downbeats, start)
+    meter, downbeats = steady_bars(beats, downbeats, start, heard)
     tempo = float(60 / np.median(np.diff(beats))) if len(beats) > 1 else None
     _say("Estimating key...")
     key, flats = estimate_key(_chord_tones(chords))

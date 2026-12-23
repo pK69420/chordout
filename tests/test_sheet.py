@@ -94,11 +94,30 @@ def test_even_beats_are_unchanged():
 def test_mixed_beat_levels_are_evened(gaps):
     assert even_beats(seconds(*gaps)) == seconds(*[.5] * int(sum(gaps) / .5))
 
-def test_long_pause_is_not_filled():
-    beats = seconds(*[.5] * 10, 3.0, *[.5] * 10)
+@pytest.mark.parametrize("gaps, filled", [
+    ([.5] * 10 + [3.0] + [.5] * 10, [.5] * 26),
+    ([1.0] * 6 + [3.0] + [.5] * 4, [.5] * 22),      # two beat levels
+    ([16.0] + [.5] * 10, [.5] * 42),                # a stray beat before the song
+    ([.5] * 10 + [16.0], [.5] * 42),
+    ([.5] * 10 + [90.0] + [.5] * 10, [.5] * 200),
+    ([.5] * 10 + [3.25] + [.5] * 10, [.5] * 10 + [3.25 / 6] * 6 + [.5] * 10),
+    ([.5] * 10 + [2.2] + [.5] * 10, [.5] * 10 + [.55] * 4 + [.5] * 10),
+    ([16.0] + [.64] * 8 + [.32] * 40, [.64] * 33 + [.32] * 40),     # the length nearby, not that of most beats
+    ([.5] * 10 + [4.0] + [.5] + [4.0] + [.5] * 10, [.5] * 37),      # the other pause doesn't count as a beat
+])
+def test_long_pause_gets_beats_of_the_length_around_it(gaps, filled):
+    beats = seconds(*gaps)
+    got = even_beats(beats)
+    assert got == pytest.approx(seconds(*filled))
+    assert set(beats) <= set(got)
+
+def test_long_pause_between_two_tempos():
+    got = even_beats(seconds(*[.5] * 20, 6.0, *[.8] * 20))
+    assert all(.49 < after - beat < .81 for beat, after in zip(got, got[1:]))
+
+def test_up_to_four_missing_beats_stay_a_gap_in_a_song_of_one_level():
+    beats = seconds(*[.5] * 10, 2.0, *[.5] * 10)
     assert even_beats(beats) == beats
-    mixed = even_beats(seconds(*[1.0] * 6, 3.0, *[.5] * 4))
-    assert max(b - a for a, b in zip(mixed, mixed[1:])) == 3.0
 
 @pytest.mark.parametrize("beats", [[], [1.0]])
 def test_too_few_beats_to_even(beats):

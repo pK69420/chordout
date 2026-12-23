@@ -8,10 +8,12 @@ from statistics import median
 
 import numpy as np
 
+from chordout.sheet import PAUSE
 from chordout.song import Note
 
 STEPS = 24  # positions per beat: a 32nd is 3 of them and a triplet eighth is 8
 MOVE = 10  # beat 1 moves only when this many more downbeats agree with its new place
+AFRESH = .4  # the same after a long pause: a single downbeat is enough, even between two pauses
 # How much closer, in beats, a note must be to one of these steps than to the beat to go there.
 # The finest steps cost the most, so they are for notes that would otherwise share a step.
 STRAIGHT = {0: 0, 12: .03, 6: .06, 18: .06, 3: .16, 9: .16, 15: .16, 21: .16}
@@ -22,10 +24,13 @@ SPILL = 3 / 16  # beats; a note reaching less than this into another chord doesn
 
 
 def _best_path(gains: np.ndarray, costs: np.ndarray) -> list[int]:
-    """The state at each moment with the most gain, after the cost of each change of state."""
+    """The state at each moment with the most gain, after the cost of each change of state.
+
+    `costs` is one table for all changes, or one for each.
+    """
     total, back = gains[0], []
-    for gain in gains[1:]:
-        options = total[:, None] - costs
+    for gain, cost in zip(gains[1:], np.broadcast_to(costs, (len(gains) - 1, *costs.shape[-2:]))):
+        options = total[:, None] - cost
         back.append(options.argmax(0))
         total = options.max(0) + gain
     path = [int(total.argmax())]
@@ -34,8 +39,12 @@ def _best_path(gains: np.ndarray, costs: np.ndarray) -> list[int]:
     return path[::-1]
 
 
-def steady_bars(beats: list[float], downbeats: list[float], start: float) -> tuple[int | None, list[float]]:
-    """Beats per bar, 3 or 4, and the beats that start a bar. The music starts at `start`."""
+def steady_bars(beats: list[float], downbeats: list[float], start: float, heard: list[float] = ()
+                ) -> tuple[int | None, list[float]]:
+    """Beats per bar, 3 or 4, and the beats that start a bar. The music starts at `start`.
+
+    `heard` are the beats the model found. Where more than four of `beats` separate two of them, the music paused.
+    """
     if len(beats) < 2 or not downbeats:
         return None, []
 
@@ -44,9 +53,12 @@ def steady_bars(beats: list[float], downbeats: list[float], start: float) -> tup
 
     downs = sorted({nearest(time) for time in downbeats})
     gaps = [after - first for first, after in pairwise(downs)]
+    pauses = [(first, after) for first, after in pairwise(np.searchsorted(beats, heard).tolist())
+              if after - first > PAUSE]
     covered = Counter()
-    for gap in gaps:
-        covered[gap] += gap
+    for down, gap in zip(downs, gaps):
+        if not any(down <= first and after <= down + gap for first, after in pauses):
+            covered[gap] += gap
     meter = 3 if covered[3] + covered[6] > covered[2] + covered[4] + covered[8] else 4
     votes = Counter(beat % meter for beat in downs)
     place = max(votes, key=votes.get)
@@ -71,6 +83,10 @@ def steady_bars(beats: list[float], downbeats: list[float], start: float) -> tup
     costs[:, 0] = MOVE
     for beat in range(meter):
         costs[beat, (beat + 1) % meter] = 0
+    costs = np.repeat(costs[None], len(beats) - 1, axis=0)
+    # Beats can't be counted through a pause, so its last bar is cut short where the next downbeats ask for it.
+    for _, after in pauses:
+        costs[after - meter : after, :-1, 0] = AFRESH
     return meter, [time for time, beat in zip(beats, _best_path(gains, costs)) if beat == 0]
 
 

@@ -11,6 +11,7 @@ from chordout.song import Chord, Song
 
 # Beats are never split faster than this: above it, the short gaps are more likely not the beat.
 FASTEST_SPLIT_BPM = 140
+PAUSE = 4  # a gap of more beats than this is a pause
 
 
 @dataclass
@@ -32,8 +33,22 @@ def grid_end(beats: list[float]) -> float:
     return beats[-1] + median([b - a for a, b in zip(beats, beats[1:])] or [0])
 
 
+def _fill_pauses(beats: list[float]) -> list[float]:
+    """Put beats as long as those nearby in every gap of more than four beats."""
+    gaps = [b - a for a, b in zip(beats, beats[1:])]
+    typical = median_low(gaps)
+    out = []
+    for i, (start, gap) in enumerate(zip(beats, gaps)):
+        parts = 1
+        if gap / typical > PAUSE:
+            near = [other for other in gaps[max(0, i - 8) : i + 9] if other / typical <= PAUSE]
+            parts = max(1, round(gap / median_low(near or [typical])))
+        out += [start + gap * part / parts for part in range(parts)]
+    return [*out, beats[-1]]
+
+
 def even_beats(beats: list[float]) -> list[float]:
-    """Where the beat model mixed two levels, split the long gaps so all beats are at the short one."""
+    """Where the beat model mixed two levels, split the long gaps so all beats are at the short one. Fill long pauses."""
     gaps = [b - a for a, b in zip(beats, beats[1:])]
     if not gaps:
         return beats
@@ -47,14 +62,14 @@ def even_beats(beats: list[float]) -> list[float]:
         if short >= 60 / FASTEST_SPLIT_BPM and common(short) and common(2 * short):
             break
     else:
-        return beats
+        return _fill_pauses(beats)
     out = []
     for start, gap in zip(beats, gaps):
         parts = max(1, round(gap / short))
-        if parts > 4:  # a pause, not missed beats
+        if parts > PAUSE:  # not missed beats
             parts = 1
         out += [start + gap * i / parts for i in range(parts)]
-    return [*out, beats[-1]]
+    return _fill_pauses([*out, beats[-1]])
 
 
 def snap_chords(chords: list[Chord], beats: list[float]) -> dict[int, str]:
