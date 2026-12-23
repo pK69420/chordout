@@ -24,7 +24,7 @@ from chordout.melody import has_singing, phrases, transcribe, write_midi
 from chordout.names import chord_pitches, estimate_key
 from chordout.piano import snap_hands, split_hands
 from chordout.player import player_html
-from chordout.rhythm import finish_bar, snap, steady_bars
+from chordout.rhythm import add_beats, snap, steady_bars
 from chordout.sheet import even_beats, has_bars, render_sheet, snap_chords
 from chordout.song import Chord, Song
 
@@ -84,6 +84,19 @@ def _chord_tones(chords: list[Chord]) -> np.ndarray:
     return totals
 
 
+def _put_on_beats(song: Song) -> None:
+    """Snap every note, and add beats where notes lie outside them, so that all are printed."""
+    heard = song.notes, song.simple, song.right, song.left
+    # Again for a note that only left the beats when it was snapped.
+    for _ in range(2):
+        notes = [*song.notes, *song.simple, *song.right, *song.left]
+        if notes:
+            song.beats, song.downbeats = add_beats(song.beats, song.downbeats, song.meter, notes)
+        changes = list(snap_chords(song.chords, song.beats))
+        song.notes, song.simple = (snap(melody, song.beats, changes) for melody in heard[:2])
+        song.right, song.left = snap_hands(*heard[2:], song.beats, changes)
+
+
 def analyse(path: Path) -> tuple[Song, np.ndarray, np.ndarray, int]:
     """The song, its vocals and instrumental (channels-first), and their sample rate."""
     _say("Reading audio...")
@@ -112,12 +125,7 @@ def analyse(path: Path) -> tuple[Song, np.ndarray, np.ndarray, int]:
         _say("No singing found. Writing down a piano piece for the right and left hand...")
         song.right, song.left = split_hands(models.transcribe_piano(audio, sr))
     if has_bars(song):
-        if song.is_piece:
-            end = max(note.end for note in song.right + song.left)
-            song.beats, song.downbeats = finish_bar(beats, downbeats, meter, end)
-        changes = list(snap_chords(chords, song.beats))
-        song.notes, song.simple = (snap(melody, beats, changes) for melody in (notes, simple))
-        song.right, song.left = snap_hands(song.right, song.left, song.beats, changes)
+        _put_on_beats(song)
     return song, vocals, instrumental, stem_sr
 
 

@@ -12,6 +12,8 @@ from swift_f0 import PitchResult
 
 from chordout import cli, models
 from chordout.cli import main
+from chordout.lily import steps
+from chordout.sheet import render_sheet
 from chordout.song import Chord, Note, Song
 
 
@@ -383,6 +385,27 @@ def test_analyse_snaps_the_melody_to_beats_and_chords(tmp_path, singer, monkeypa
     song = cli.analyse(wav(tmp_path / "tone.wav"))[0]
     assert song.meter == 4 and song.downbeats == [0.0]
     assert song.notes == song.simple == [Note(.25, 1.0, 69, (.27, .92)), Note(1.0, 2.0, 69, (.92, 1.98))]
+
+
+@pytest.mark.parametrize("sung", [
+    [(1.0, 1.9, 69.0), (1.95, 2.02, 69.0)],                         # in the last sixteenth
+    [(1.0, 1.9, 69.0), (1.9, 1.95, 69.0), (1.95, 2.0, 69.0)],
+    [(.05, .2, 69.0), (.2, .4, 69.0), (1.0, 1.5, 69.0)],            # before the first beat
+    [(.33, .51, 69.0), (1.0, 1.5, 69.0)],                           # and only just over it
+    [(1.0, 1.5, 69.0), (3.1, 3.4, 69.0)],                           # long after the last
+])
+def test_every_note_is_printed(tmp_path, singer, monkeypatch, sung):
+    monkeypatch.setattr(models, "find_beats", lambda audio, sr: ([.5, 1.0, 1.5], [.5]))
+    monkeypatch.setattr(models, "split_notes", lambda *args: ([sung],) * 2)
+    song = cli.analyse(wav(tmp_path / "tone.wav"))[0]
+    assert len(song.notes) == len(steps(song.notes, song.beats)) == len(sung)
+    assert song.beats[0] >= 0
+
+
+def test_one_beat_is_no_time_signature(tmp_path, no_models, monkeypatch):
+    monkeypatch.setattr(models, "find_beats", lambda audio, sr: ([1.0], [1.0]))
+    sheet = render_sheet(cli.analyse(wav(tmp_path / "tone.wav"))[0])
+    assert "No bars found" in sheet and "Time:" not in sheet
 
 
 def test_melody_without_bars_is_not_snapped(tmp_path, singer):

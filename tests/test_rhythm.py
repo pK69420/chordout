@@ -4,7 +4,7 @@ from itertools import accumulate, pairwise
 import pytest
 
 from chordout.lily import melody_bars
-from chordout.rhythm import finish_bar, snap, steady_bars
+from chordout.rhythm import add_beats, snap, steady_bars
 from chordout.song import Note, Song
 
 BEATS = [float(i) for i in range(16)]
@@ -41,8 +41,8 @@ def test_half_bars_start_where_the_music_starts():
     beats, downbeats = bars(*[2] * 12)
     assert steady_bars(beats, downbeats, 0.1) == (4, beats[::4])
     assert steady_bars(beats, downbeats, 2.1) == (4, beats[2::4])
-    # The music starts on neither place: a pickup.
-    assert steady_bars(beats, downbeats, 1.0) == (4, beats[::4])
+    # The music starts on neither place, a pickup, so the place with more downbeats wins.
+    assert steady_bars([*beats, 24.0], [*downbeats, 24.0], 1.0) == (4, [*beats[::4], 24.0])
 
 
 def test_a_rare_second_place_does_not_count():
@@ -60,16 +60,49 @@ def test_beat_one_stays_for_weak_evidence(lengths):
     assert steady_bars(beats, downbeats, 0.0) == (4, beats[::4])
 
 
-def test_beat_one_moves_for_lasting_evidence():
-    beats, downbeats = bars(*[4] * 40, 3, *[4] * 40)
-    assert steady_bars(beats, downbeats, 0.0) == (4, downbeats)
+@pytest.mark.parametrize("lengths", [
+    [4] * 40 + [3] + [4] * 40,
+    [4] * 12 + [3] + [4] * 60,      # a short first part
+    [4] * 20 + [3] + [4] * 60,
+    [4] * 40 + [3] + [4] * 14,
+    [4] * 25 + [3] + [4] * 40,
+    [4] * 30 + [3] + [4] * 60,
+    [4] * 60 + [3] + [4] * 20,
+    [3] * 28 + [2] + [3] * 40,
+    [4] * 40 + [2] + [4] * 40,      # one 2/4 bar
+    [4] * 20 + [2] + [4] * 50,
+    [4] * 60 + [2] + [4] * 30,
+    ([4] * 20 + [2]) * 3 + [4] * 20,
+])
+def test_beat_one_moves_for_lasting_evidence(lengths):
+    beats, downbeats = bars(*lengths)
+    assert steady_bars(beats, downbeats, 0.0) == (max(lengths), downbeats)
+
+
+def test_a_beat_too_many_becomes_a_bar_of_its_own():
+    beats, downbeats = bars(*[4] * 30, 5, *[4] * 60)
+    _, got = steady_bars(beats, downbeats, 0.0)
+    assert set(downbeats) < set(got) and len(got) == len(downbeats) + 1
+
+
+def test_alternating_places_do_not_hide_a_lasting_move():
+    beats, downbeats = bars(*[4] * 30, *[2] * 41, *[4] * 30)
+    _, got = steady_bars(beats, downbeats, 0.0)
+    assert set(downbeats[:30] + downbeats[-30:]) <= set(got)
+
+
+def test_canon_starts_its_bars_with_the_music():
+    # The model's downbeats for a recording whose bars are known: often on beat 3, and 22 bars in a row at first.
+    beats, downbeats = bars(*[2] * 3, *[4] * 22, *[2] * 102, *[4] * 9, *[2] * 6, *[4] * 13, *[2] * 2, 1)
+    assert len(beats) == 403
+    assert steady_bars(beats, downbeats, 0.0) == (4, beats[::4])
 
 
 def test_downbeat_off_the_beat_takes_the_nearest():
     assert steady_bars(BEATS[:8], [0.02, 3.97], 0.0) == (4, [0.0, 4.0])
 
 
-@pytest.mark.parametrize("beats, downbeats", [([], []), ([], [1.0]), ([1.0, 2.0], [])])
+@pytest.mark.parametrize("beats, downbeats", [([], []), ([], [1.0]), ([1.0, 2.0], []), ([1.0], [1.0])])
 def test_no_downbeats_no_meter(beats, downbeats):
     assert steady_bars(beats, downbeats, 0.0) == (None, [])
 
@@ -109,6 +142,15 @@ def test_a_short_note_on_the_edge_goes_where_most_of_it_lies():
     assert start < end == 4
     (start, end), = snapped([(3.9, 4.06)], [0, 4])      # its nearest step is in the other slot
     assert start < end == 4
+
+
+@pytest.mark.parametrize("spill", [.1, .16, .18])
+def test_joined_notes_stay_joined_at_a_chord(spill):
+    assert snapped([(2, 4 + spill), (4 + spill, 5)], [0, 4]) == [(2, 4), (4, 5)]
+
+
+def test_a_rest_after_a_chord_change_stays():
+    assert snapped([(2, 4.18), (4.3, 5)], [0, 4]) == [(2, 4), (4.25, 5)]
 
 
 def test_a_note_that_carries_on_stays_whole():
@@ -177,6 +219,21 @@ def test_triplets_are_printed_as_triplets():
 
 @pytest.mark.parametrize("end, bars", [(5.5, 2), (8.1, 2), (8.4, 3), (14.5, 4)])
 def test_beats_go_on_to_the_end_of_the_last_bar(end, bars):
-    beats, downbeats = finish_bar(BEATS[:7], [0.0, 4.0], 4, end)
+    beats, downbeats = add_beats(BEATS[:7], [0.0, 4.0], 4, [Note(5, end, 60)])
     assert beats == [float(i) for i in range(4 * bars)]
     assert downbeats == [4.0 * i for i in range(bars)]
+
+
+def test_a_short_note_after_the_last_beat_gets_a_bar():
+    assert add_beats(BEATS[:4], [0.0], 4, [Note(4, 4.25, 60)]) == (BEATS[:8], [0.0, 4.0])
+
+
+@pytest.mark.parametrize("first, start, beats, downbeats", [
+    (3, 2.1, [2, 3, 4, 5, 6], [3]),                     # a pickup
+    (6, .6, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [2, 6]),    # and a whole bar
+    (1.5, .1, [0, .5, 1.5, 2.5, 3.5, 4.5], [1.5]),      # never before the recording
+    (3, 2.9, [3, 4, 5, 6], [3]),                        # it is still heard on the first beat
+])
+def test_notes_before_the_first_beat_get_beats(first, start, beats, downbeats):
+    found = [first + i for i in range(4)]
+    assert add_beats(found, [first], 4, [Note(start, start + .3, 60)]) == (beats, downbeats)

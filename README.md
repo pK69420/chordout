@@ -102,8 +102,10 @@ If the folder already exists, chordout stops and leaves it alone.
 - Uneven beats are evened out, but never split faster than 140 BPM. The tempo can still be wrong
   (for example half or double) when the beat is hard to hear.
 - The time signature is 3/4 or 4/4 for the whole song, so 6/8 comes out as one of them. Beat 1 keeps its place
-  unless many later bars agree on another. An extra half bar can therefore leave the bars after it
-  half a bar off.
+  unless about 10 more bars agree on another. After a 2/4 bar or a slipped beat, the bars are therefore wrong
+  if fewer than that follow, or if fewer than about 20 follow before beat 1 returns to its old place.
+- In some songs the beat model can't tell beat 1 from beat 3. The bars then start with the first chord, and are
+  half a bar off if the song starts on beat 3 or has a 2/4 bar.
 - There are no 6th or m11 chords.
 - In a piano piece, about 1 note in 100 is extra, often an octave above a real one. Where the hands come close or cross,
   notes can go to the wrong hand: about 1 in 100 on an easy piece, 1 in 15 on average in classical scores.
@@ -124,7 +126,8 @@ If the folder already exists, chordout stops and leaves it alone.
 - Sung notes start and stop loosely, so the staff has many short notes and rests. It is a draft to
   tidy, not a finished score.
 - Sharps or flats are chosen once for the whole song, so some notes have an unusual spelling, such as A# for Bb.
-- Notes before the first beat or after the last are not in the sheet music.
+- Where notes lie before the first beat found or after the last, beats of the usual length are added for them.
+  Those can be off if the tempo is different there.
 - The file name needs an extension, such as `.mp3`.
 
 ## Credits
