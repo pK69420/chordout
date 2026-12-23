@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="secret" content="{{secret}}">
+<link rel="icon" href="data:,">
+<title>All songs</title>
+<style>
+{{style}}
+</style>
+</head>
+<body>
+<header><h1>All songs</h1></header>
+<main>
+  <p><label>Add songs (MP3, WAV, FLAC or OGG, up to 7 minutes) <input type="file" id="files" multiple></label></p>
+  <p id="message" role="status"></p>
+  <ul id="jobs"></ul>
+  <ul id="songs"></ul>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const headers = { "X-Chordout": document.querySelector("meta[name=secret]").content };
+const STOPPED = "The app was stopped. To start it again, run this in Terminal: uv run chordout --app";
+const LARGEST = {{largest}};    // bytes; the server hangs up on more
+const say = text => { $("message").textContent = text; };
+let shown = "";
+
+function add(parent, tag, text) {
+  const element = parent.appendChild(document.createElement(tag));
+  element.textContent = text;
+  return element;
+}
+
+async function refresh() {
+  try {
+    const state = await (await fetch("/state")).json();
+    if ($("message").textContent === STOPPED) say("");
+    if (JSON.stringify(state) === shown) return;     // keeps the focus where it is
+    shown = JSON.stringify(state);
+    $("jobs").replaceChildren();
+    for (const job of state.jobs) {
+      const row = add($("jobs"), "li", `${job.name}: ${job.error || job.step || job.state} (${job.seconds} s) `);
+      add(row, "button", job.state === "failed" ? "Dismiss" : "Cancel").onclick = async () => {
+        await fetch(`/jobs/${job.id}`, { method: "DELETE", headers }).catch(() => say(STOPPED));
+        refresh();
+      };
+    }
+    $("songs").replaceChildren();
+    for (const song of state.songs) {
+      add(add($("songs"), "li", ""), "a", [song.title, ...song.facts].join(", ")).href =
+        `/${encodeURIComponent(song.folder)}/player.html#library`;
+    }
+  } catch { say(STOPPED); }
+}
+
+$("files").onchange = async () => {
+  const problems = [], files = [...$("files").files];
+  $("files").value = "";
+  for (const file of files) {
+    say(`Adding ${file.name}...`);
+    if (file.size > LARGEST) { problems.push(`${file.name} is larger than 1 GB`); continue; }
+    try {
+      const answer = await fetch(`/songs?name=${encodeURIComponent(file.name)}`, { method: "PUT", headers, body: file });
+      if (!answer.ok) problems.push((await answer.json()).error);
+    } catch { problems.push(`${file.name} could not be added`); }
+    refresh();
+  }
+  say(problems.join(". "));
+};
+
+(async function poll() { await refresh(); setTimeout(poll, 1000); })();
+</script>
+</body>
+</html>

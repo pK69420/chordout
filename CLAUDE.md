@@ -10,7 +10,8 @@ a MIDI melody, and the isolated voice and instrumental as audio.
 - Plan: `docs/superpowers/plans/2026-12-23-chord-sheet.md`
 
 **Status:** the first version is built: chord sheet, separated audio, melody, piano pieces, sheet music, player and song library.
-**Next feature:** a full app where MP3s are dropped in and converted. It needs its own design first.
+The app that converts added songs works (`app.py`); its page is still plain.
+**Next feature:** the look of the app's page, as in `docs/superpowers/specs/2026-12-24-app-design.md`.
 
 The melody has two versions: detailed (keeps quick slides and ornaments) and simple (easier to follow, the default).
 `split_notes` in `models.py` finds the notes of both; they differ in how sure the model must be of a note edge.
@@ -26,12 +27,14 @@ from GitHub and run with `onnxruntime`), `swift-f0` (sung pitch), `transkun` (pi
 LilyPond 2.26 from Homebrew (the PyPI package is old and Intel-only). The player is one
 HTML file with plain JS and Web Audio; `player.py` joins it from `player.html`, `.css` and `.js`.
 `library.py` makes `library.html`, the page that lists the songs of a folder, in the player's style.
+`app.py` is the app: a local server from the standard library, with `app.html` as its page. It runs the command for each song.
 
 ## Commands
 
 - Install: `brew install lilypond`, then `uv sync`
 - Run: `uv run chordout "song.mp3"` (opens the player; put `BROWSER=true` in front to prevent that)
 - List a folder's songs again: `uv run chordout --library FOLDER` (writes its `library.html`)
+- Start the app: `uv run chordout --app [FOLDER]` (songs go to `~/Music/chordout` by default; Ctrl-C stops it)
 - Test: `uv run pytest`
 - Build: `uv build`
 
@@ -53,5 +56,5 @@ HTML file with plain JS and Web Audio; `player.py` joins it from `player.html`, 
 - Download or run models in automated tests.
 - Simplify detailed chords to major/minor to look more accurate.
 - Commit audio files.
-- Add JS libraries, a server or network requests to the player or the library.
-- Add live transcription, instrument sorting or the full app without a new design.
+- Add JS libraries to any page, or a server or network requests to the player or `library.html`. Only the app's page talks to its own local server.
+- Add live transcription or instrument sorting without a new design, or go beyond the app's design.

@@ -226,6 +226,11 @@ def _open_player(player: Path) -> None:
         _say(f"Open this file in your browser: {player}")
 
 
+def _check_lilypond() -> None:
+    if not shutil.which("lilypond"):
+        raise InputError("LilyPond is not installed; run: brew install lilypond")
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         return _run(argv)
@@ -240,6 +245,8 @@ def _run(argv: list[str] | None) -> int:
     what.add_argument("song", type=Path, nargs="?", help="an MP3, WAV, FLAC or OGG file")
     what.add_argument("--library", type=Path, metavar="FOLDER",
                       help="only list the finished songs in FOLDER again, in its library.html")
+    what.add_argument("--app", type=Path, metavar="FOLDER", nargs="?", const=Path.home() / "Music" / "chordout",
+                      help="open the app, to add songs in the browser; they go to FOLDER, or else ~/Music/chordout")
     arguments = parser.parse_args(argv)
     if arguments.library:
         try:
@@ -250,6 +257,14 @@ def _run(argv: list[str] | None) -> int:
             print(f"chordout: {error}", file=sys.stderr)
             return 1
         return 0
+    if arguments.app:
+        from chordout import app  # only here, because it uses this module
+        try:
+            _check_lilypond()
+            return app.run(arguments.app)
+        except (InputError, OSError) as error:
+            print(f"chordout: {error}", file=sys.stderr)
+            return 1
     path = arguments.song
     folder = path.with_suffix("")
     try:
@@ -259,8 +274,7 @@ def _run(argv: list[str] | None) -> int:
             raise InputError(f"{path} has no extension; add one, such as .mp3")
         if folder.exists():
             raise InputError(f"{folder} already exists; move or rename it first")
-        if not shutil.which("lilypond"):
-            raise InputError("LilyPond is not installed; run: brew install lilypond")
+        _check_lilypond()
         with _writing(folder), tempfile.TemporaryDirectory(dir=folder.parent, prefix=".chordout-"):
             pass  # better to find out now than after the slow steps
         song, vocals, instrumental, sr = analyse(path)

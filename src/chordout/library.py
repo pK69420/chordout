@@ -2,6 +2,7 @@
 
 import json
 import tempfile
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
@@ -78,27 +79,42 @@ def library_html(songs: list[tuple[str, str, list[str]]]) -> str:
     return fill_page("library.html", {"body": LIST % rows if songs else EMPTY})
 
 
-def write_library(folder: Path) -> list[str]:
-    """Write library.html for the songs in `folder`, newest first. Returns the folders it couldn't read."""
-    page = folder / "library.html"
-    if page.exists() and MARKER.encode() not in page.read_bytes():
-        raise FileExistsError(f"{page} was not made by chordout; move or rename it first")
+def is_song(folder: Path) -> bool:
+    """Whether it holds a finished song."""
+    try:
+        return (folder / "song.json").is_file() and (folder / "player.html").is_file()
+    except OSError:         # a folder we may not open
+        return False
+
+
+@lru_cache(maxsize=None)
+def _read(data: Path, changed: int) -> tuple[str, list[str]]:
+    """Kept until the file changes, because the app asks every second."""
+    return describe(json.loads(data.read_text(encoding="utf-8")))
+
+
+def list_songs(folder: Path) -> tuple[list[tuple[str, str, list[str]]], list[str]]:
+    """The folder name, title and facts of each song, newest first, and the folders that can't be read."""
     songs, skipped = [], []
-    for song in sorted(folder.iterdir()):
-        data, player = song / "song.json", song / "player.html"
+    for song in filter(is_song, sorted(folder.iterdir())):
+        data = song / "song.json"
         try:
-            if not (data.is_file() and player.is_file()):
-                continue
-        except OSError:         # a folder we may not open
-            continue
-        try:
-            facts = describe(json.loads(data.read_text(encoding="utf-8")))
-            songs.append((player.stat().st_mtime, song.name, *facts))
+            facts = _read(data, data.stat().st_mtime_ns)
+            songs.append(((song / "player.html").stat().st_mtime, song.name, *facts))
         except Exception:       # the file can hold anything, and one bad song must not hide the others
             skipped.append(song.name)
     songs.sort(key=lambda song: song[0], reverse=True)
+    return [song[1:] for song in songs], skipped
+
+
+def write_library(folder: Path) -> list[str]:
+    """Write library.html for the songs in `folder`. Returns the folders it couldn't read."""
+    page = folder / "library.html"
+    if page.exists() and MARKER.encode() not in page.read_bytes():
+        raise FileExistsError(f"{page} was not made by chordout; move or rename it first")
+    songs, skipped = list_songs(folder)
     with tempfile.TemporaryDirectory(dir=folder, prefix=".chordout-") as temporary:
         new = Path(temporary) / "library.html"
-        new.write_text(library_html([song[1:] for song in songs]), encoding="utf-8")
+        new.write_text(library_html(songs), encoding="utf-8")
         new.replace(page)
     return skipped

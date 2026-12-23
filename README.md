@@ -105,6 +105,30 @@ After you move, rename or delete song folders, make the list again. This convert
   its song folder. If you move a whole song folder away, its link leads nowhere until you list the songs in the new
   place. In a renamed folder, the link is there only if you come from the list.
 
+### The app
+
+    uv run chordout --app
+
+This opens a page in your browser where you add songs without typing a command for each. Choose one or more files; they
+are converted one at a time, and each finished song appears in the list, where you can open it in the player.
+Songs go to `~/Music/chordout`, which is made if it is missing. For another folder:
+
+    uv run chordout --app "path/to/folder"
+
+- The file you add is only copied. When a song is finished, its folder and the copy are both in the songs folder, just as
+  if you had run the command there, and `library.html` lists it too.
+- You can cancel a song that is waiting or being converted. Once a song is in the line, closing or reloading the page
+  changes nothing.
+- To stop the app, press Ctrl-C in its Terminal window, or close that window. This stops the conversion too, usually at
+  once and after 10 seconds at most. Songs that were not finished are gone from the line, and nothing half-made is left.
+- Nothing is ever overwritten. A file is refused if its name is taken in the songs folder, also if it differs only in
+  capitals or in its extension.
+- A file can be up to 1 GB. The limits on length and format are the same as for the command, and are checked when you add it.
+- Only this Mac can reach the page, and other websites can't use it. Its address changes each time you start the app,
+  so bookmark `library.html` instead, and the player forgets its volume when the app is started again.
+- Only one app can run for each folder. If the app itself is killed, starting it again can fail for up to a few
+  minutes, until its last conversion has ended.
+
 ### The player
 
 - The song moves past a fixed line. What touches the line is what you hear: the chord and the sung note
