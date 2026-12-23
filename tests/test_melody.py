@@ -155,6 +155,15 @@ def test_not_a_transition(notes):
     assert len(simple(notes, voice=tone(1))) == 2
 
 
+@pytest.mark.parametrize("slide", [.07, .08, .09])
+def test_attack_of_the_next_note_does_not_keep_a_slide_before_it(slide):
+    dull = np.sin(2 * np.pi * 220 * np.arange(round((.4 + slide) * SR)) / SR)
+    bright = tone(1)
+    voice = np.concatenate([dull * bright.std() / dull.std(), bright])
+    found = simple(in_a_row((60, .4), (61, slide), (62, .4)), voice=voice)
+    assert [(start, midi) for start, _, midi in found] == [(0, 60), (pytest.approx(.4 + slide), 62)]
+
+
 def test_run_of_short_notes_does_not_become_one_long_note():
     row = in_a_row(*[(60 + i, .1) for i in range(9)])
     found = simple(row, voice=tone(1))
@@ -286,6 +295,15 @@ def test_pitch_between_the_ones_sung_is_no_pitch():
     # The tracker drops for a moment, so the median is on the slide between.
     curve = [59] * 3 + [55.5] * 11 + [57.4, 57.6, 57.8] + [59] * 13
     assert pitches([(0.0, .48, 59.0)], pitch=track(curve)) == both(59)
+
+
+def test_vibrato_keeps_the_pitch_it_swings_around():
+    curve = 60 + 1.2 * np.sin(2 * np.pi * 5.5 * np.arange(60) * FRAME)
+    assert pitches([(0.0, .96, 61.1)], pitch=track(curve)) == both(60)
+
+
+def test_slide_keeps_its_median_where_the_model_heard_no_longer_pitch():
+    assert pitches([(0.0, .48, 58.0)], pitch=track(np.linspace(56.5, 61.5, 30))) == both(59)
 
 
 def test_no_notes():

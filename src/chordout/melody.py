@@ -29,8 +29,10 @@ CLOSE_SEMITONES = 1.5
 STEADY_SEMITONES = 0.5
 STEADY_SHARE = 0.7
 STEADY_FRAMES = 5  # 80 ms; a scoop into a note can slow down for less
-# A median with fewer of the tracked pitches near it than this lies between two pitches and was not sung itself.
-MEDIAN_SHARE = 0.3
+# In a slide or jump, the median can lie between the pitches sung.
+# A pitch was sung if at least this share of the tracked ones is near it.
+SUNG_SHARE = 0.3
+SLIDE_SEMITONES = 2.5  # vibrato covers less
 # A shorter note than this, in seconds, can be a slide between two notes of one syllable. Detailed keeps more of them.
 SIMPLE_TRANSITION = 0.16
 DETAILED_TRANSITION = 0.08
@@ -49,7 +51,7 @@ FAKE_CONFIDENCE = 0.8
 # A note outside the key and the chord must be this much nearer, in semitones, than the nearest one inside.
 OUTSIDE_SEMITONES = 0.5
 # With more of the singing than this clearly outside the key, the key is wrong for it.
-# Measured: 4% in the right key, 12% in one a fifth away, 17% and up in most others.
+# Measured: 4% in the right key and 17% and up in most others. The two a fifth away, 6% and 13%, pass too.
 OUTSIDE_SHARE = 0.15
 
 
@@ -183,7 +185,8 @@ def _sung_pitch(start: float, end: float, midi: float, pitch) -> float:
     found = float(np.median(tracked))
     # A slide or a consonant passes through many pitches; a note of its own stays on one.
     steady = (abs(tracked - found) <= STEADY_SEMITONES).sum()
-    if steady < MEDIAN_SHARE * len(tracked):
+    near_model = (abs(tracked - midi) <= STEADY_SEMITONES).sum()
+    if np.ptp(tracked) > SLIDE_SEMITONES and steady < SUNG_SHARE * len(tracked) <= near_model:
         return midi
     if abs(found - midi) > CLOSE_SEMITONES and steady < max(STEADY_FRAMES, STEADY_SHARE * middle.sum()):
         return midi
@@ -206,9 +209,9 @@ def _join_transitions(notes: list[Note], limit: float, loudness: np.ndarray, gai
         if (min(lengths[i : i + 2]) < limit and following.start - note.end < TOUCHING
                 and abs(note.midi - following.midi) <= TRANSITION_SEMITONES):
             dip, at = _dip(following.start, loudness), round(following.start * RATE / HOP)
-            # Up to where `_split` still takes an attack for this edge's own.
-            late = round(EDGE_SECONDS * RATE / HOP)
-            if dip < CLEAR_DIP and gain[max(0, at - 6) : at + late + 1].max() < CLEAR_ATTACK:
+            # Up to where `_split` still takes an attack for this edge's own, but not into the next edge's attack.
+            until = min(at + round(EDGE_SECONDS * RATE / HOP) + 1, round(following.end * RATE / HOP) - 6)
+            if dip < CLEAR_DIP and gain[max(0, at - 6) : max(at + 7, until)].max() < CLEAR_ATTACK:
                 breaks.append((dip, i))
     # The weakest breaks go first. A note that was joined, or that others joined, joins no further,
     # so one note takes in at most its two neighbours and a run never becomes one long note.
