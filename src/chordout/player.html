@@ -171,7 +171,7 @@ body.beside { padding-right: min(46vw, 50rem); }
 
 <form class="controls" autocomplete="off">
   <span>
-    <button type="button" class="button main" id="play" aria-keyshortcuts="P"><svg viewBox="0 0 16 16" aria-hidden="true"><path id="play-icon"/></svg><span id="play-label"></span></button>
+    <button type="button" class="button main" id="play" aria-keyshortcuts="Space P"><svg viewBox="0 0 16 16" aria-hidden="true"><path id="play-icon"/></svg><span id="play-label"></span></button>
     <button type="button" class="button" id="restart" aria-label="Back to the start" title="Back to the start"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h2.5v12H2zM14 2v12L5.5 8z"/></svg></button>
     <label><input type="checkbox" id="loop">Loop</label>
   </span>
@@ -226,6 +226,7 @@ const DATA = JSON.parse($("data").textContent);
 $("data").remove();    // the recording is in there; one copy is enough
 const CELLS = DATA.simple.cells;
 const CHORDS = DATA.simple.chords;
+const SHORTEST = .05;  // seconds; with less than this left, Play starts over
 const AHEAD = 1.5;     // seconds of sound queued, so a slowed-down background tab stays in time
 const PARTS = ["melody", "chords", "vocals", "instrumental"];
 const MIXES = {
@@ -331,6 +332,7 @@ const BEAT = gaps[gaps.length >> 1] || .5;
 let width, nowX, scale;          // the screen's width, the line's place in it, and pixels per second
 let items = [], filled;          // everything on the strip, and where it was last filled in
 let shown = {};                  // the lit chord, note and bar
+const ahead = {};                // the first chord and note that aren't over
 let origin = 0, markAt = 0;      // the time at the line's usual place, and how far the line is from it
 
 const widthOf = (text, size, weight = 600) => {
@@ -418,10 +420,18 @@ function draw(time) {
   const current = item => item.start <= time + 1e-6 && time + 1e-6 < item.end;
   const cell = CELLS.findIndex(current);
   let left = time, mark = 0;
-  if (run && calm.matches && cell >= 0) {
+  if (run && calm.matches) {
     // Without scrolling: the strip steps by bar, and the line by beat.
-    left = CELLS[cell].start;
-    mark = Math.max(0, (DATA.beats.findLast(beat => beat <= time + 1e-6) ?? 0) - left) * scale;
+    if (cell >= 0) {
+      left = CELLS[cell].start;
+      mark = Math.max(0, (DATA.beats.findLast(beat => beat <= time + 1e-6) ?? 0) - left) * scale;
+    } else {
+      // Outside the bars, as if four typical beats made one.
+      const from = CELLS.findLast(c => c.end <= time + 1e-6)?.end ?? 0;
+      const beats = Math.floor((time - from) / BEAT + 1e-6);
+      left = from + (beats - beats % 4) * BEAT;
+      mark = beats % 4 * BEAT * scale;
+    }
   }
   origin = left;
   const refilled = Math.abs(left * scale - filled) > EDGE / 2;
@@ -429,10 +439,13 @@ function draw(time) {
   $("strip").style.transform = `translate3d(${nowX - left * scale}px, 0, 0)`;
   if (mark !== markAt) $("mark").style.transform = `translate3d(${markAt = mark}px, 0, 0)`;
   for (const kind of ["chord", "note"]) {
-    const item = items.find(i => i.className.startsWith(kind) && current(i));
-    if (item === shown[kind] && !refilled) continue;
+    const next = items.find(i => i.className.startsWith(kind) && time + 1e-6 < i.end);
+    const item = next && current(next) ? next : undefined;
+    // `next` also changes when a note is jumped over, from one gap to another.
+    if (item === shown[kind] && next === ahead[kind] && !refilled) continue;
+    ahead[kind] = next;
     light(kind, item?.element, item);
-    for (const i of items) if (i.className.startsWith(kind)) i.element?.classList.toggle("past", i.end <= time);
+    for (const i of items) if (i.className.startsWith(kind)) i.element?.classList.toggle("past", i.end <= time + 1e-6);
   }
   const bar = run ? bars[cell] : undefined;
   if (bar !== shown.bar?.element) {
@@ -454,17 +467,24 @@ function seek(time) {
   const playing = run !== null;
   stop();
   cursor = Math.min(Math.max(time, 0), END);
-  if (playing) play();
+  if (playing) start();
   else draw(cursor);
 }
 
 /** Play from a place, even one outside the picked section. */
 function playFrom(time) {
+  if (time > END - SHORTEST) {   // nothing is left to play there
+    stop();
+    seek(END);
+    return;
+  }
+  const playing = run !== null;
   const [from, to] = range();
   if (time < from || time >= to) pick(null);
   stop();
-  cursor = Math.min(Math.max(time, 0), END);
-  play();
+  seek(time);
+  if (playing) start();
+  else play();
 }
 
 let drag = null;
@@ -517,6 +537,8 @@ function openAudio() {
   const context = new AudioContext({ sampleRate: 44100 });
   const piano = context.createDynamicsCompressor();
   piano.connect(context.destination);
+  // Stopped by the system, for a call for example: pause, so that Play starts it again.
+  context.addEventListener("statechange", () => { if (context.state !== "running") stop(); });
   audio = { context };
   for (const part of PARTS) {
     audio[part] = context.createGain();
@@ -645,13 +667,17 @@ function eventsOf(part) {
 }
 
 function play() {
-  if ($("play").disabled) return;
+  if (!$("play").disabled) start();
+}
+
+/** Play from the cursor. Also used to carry on from a new place while a recording loads. */
+function start() {
   const [from, to] = range();
   openAudio();
-  audio.context.resume();
-  if (cursor < from || cursor > to - .05) cursor = from;
-  const start = audio.context.currentTime + .08;
-  run = { from, to, start, at: start - (cursor - from), lastPass: 0, voices: new Set(), queues: {}, clock: null };
+  audio.context.resume().catch(stop);
+  if (cursor < from || cursor > to - SHORTEST) cursor = from;
+  const begin = audio.context.currentTime + .08;
+  run = { from, to, start: begin, at: begin - (cursor - from), lastPass: 0, voices: new Set(), queues: {}, clock: null };
   for (const part of PARTS) run.queues[part] = { events: eventsOf(part), pass: 0, next: 0 };
   run.timer = setInterval(queue, 100);
   queue();
@@ -695,7 +721,8 @@ function heard(now) {
   // The audio clock moves in steps of several ms. Run on the page's clock, and lean towards the audio's.
   const guess = run.clock ? run.clock.time + (now - run.clock.now) / 1000 : time;
   const error = time - guess;
-  run.clock = { now, time: Math.abs(error) > .1 ? time : guess + error * .05 };
+  // It never runs far ahead, so it waits if the audio clock stands still.
+  run.clock = { now, time: error > .1 ? time : Math.min(guess + error * .05, time + .05) };
   return Math.max(run.start, run.clock.time);
 }
 
@@ -789,7 +816,8 @@ covers.addEventListener("change", () => { if (sheet.open) { sheet.close(); openS
 
 /* Controls */
 
-$("play").addEventListener("click", () => run ? stop() : play());
+const toggle = () => run ? stop() : play();
+$("play").addEventListener("click", toggle);
 $("restart").addEventListener("click", () => seek(range()[0]));
 $("whole").addEventListener("click", () => { pick(null); $("play").focus(); });
 $("loop").addEventListener("change", () => {
@@ -810,14 +838,23 @@ for (const radio of document.getElementsByName("version")) {
     showSheet();
   });
 }
+
+// Space belongs to a button or checkbox only if the keyboard was used to get there. After a click it
+// plays and pauses. Radios don't need it: the arrow keys choose them.
+let byKeyboard = false, spaceTaken = false;
+document.addEventListener("pointerdown", () => { byKeyboard = false; }, true);
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && sheet.open) sheet.close();
+  if (event.key === "Tab") byKeyboard = true;
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  spaceTaken = event.code === "Space" && !(byKeyboard && event.target.matches("button, input[type=checkbox]"));
   // By place on the keyboard, so it also works with a Thai layout.
-  if (event.code !== "KeyP" || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
-  event.preventDefault();
-  if (run) stop();
-  else play();
+  if (event.code !== "KeyP" && !spaceTaken) return;
+  event.preventDefault();        // Space would scroll the page
+  if (!event.repeat) toggle();
 });
+// Some browsers press a button when Space is let go.
+document.addEventListener("keyup", event => { if (event.code === "Space" && spaceTaken) event.preventDefault(); });
 
 for (const radio of document.getElementsByName("sound")) {
   // Nobody sings: the backing track is the song.
@@ -838,7 +875,7 @@ for (let midi = 0; SUNG.length && midi < 128; midi += 12) {
   add(line, "span", "", `C${midi / 12 - 1}`);
 }
 $("help").textContent = CELLS.length
-  ? `Click a first and a last ${DATA.unit} to pick a section. Press P to play or pause.`
+  ? `Click a first and a last ${DATA.unit} to pick a section. Press Space to play or pause.`
   : "No chords were found in this song.";
 showPlaying();
 showSection();

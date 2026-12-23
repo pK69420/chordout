@@ -138,7 +138,7 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
    - The simple sheet rounds to eighth notes instead.
    - Low voices use the treble clef that sounds an octave down.
    - Known limits: triplets and swing come out as the nearest sixteenths, and 6/8 songs may be written in another time signature.
-8. **Player:** one HTML page. All its data is in one JSON block: the song, the recording as MP3, and the sheet music as drawings and PDF. It is 5 to 10 MB. Chords play as block chords with a bass note, the melody as single notes. It holds both versions of the melody. It never uses the network.
+8. **Player:** one HTML page. All its data is in one JSON block: the song, the recording as MP3, and the sheet music as drawings and PDF. It is 4 to 10 MB. Chords play as block chords with a bass note, the melody as single notes. It holds both versions of the melody. It never uses the network.
 
 ## When things go wrong
 

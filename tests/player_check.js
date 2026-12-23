@@ -21,8 +21,9 @@ const song = {
 };
 
 /** The page after loading, with a clock that only `go` moves. */
-function open(data = song, { latency = 0, decode = async name => ({ name, duration: data.length }) } = {}) {
+function open(data = song, { latency = 0, calm = false, decode = async name => ({ name, duration: data.length }) } = {}) {
   let time = 0, frame = null, timer = null;
+  let halted = null, lost = 0, state = "running", changed = null;     // the audio clock, which can stop
   const started = [], decoded = [];
   const param = () => ({
     value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {},
@@ -36,7 +37,9 @@ function open(data = song, { latency = 0, decode = async name => ({ name, durati
     return made;
   };
   class AudioContext {
-    get currentTime() { return time; }
+    get currentTime() { return halted ?? time - lost; }
+    get state() { return state; }
+    addEventListener(type, run) { changed = run; }
     get outputLatency() { return latency; }
     createDynamicsCompressor() { return node(); }
     createGain() { return node(); }
@@ -47,7 +50,9 @@ function open(data = song, { latency = 0, decode = async name => ({ name, durati
       decoded.push(name);
       return decode(name);
     }
-    resume() {}
+    async resume() {
+      if (halted !== null) [lost, halted, state] = [time - halted, null, "running"];
+    }
   }
   const element = (values = {}) => {
     const classes = new Set(), listeners = {}, style = {};
@@ -89,9 +94,9 @@ function open(data = song, { latency = 0, decode = async name => ({ name, durati
     }),
     AudioContext, console, atob, innerHeight: 800, scrollBy() {},
     performance: { now: () => time * 1000 },
-    matchMedia: () => element({ matches: false }), getComputedStyle: () => ({ fontFamily: "x" }),
+    matchMedia: query => element({ matches: calm && query.includes("reduced-motion") }), getComputedStyle: () => ({ fontFamily: "x" }),
     ResizeObserver: class { observe() {} },
-    setInterval: run => ((timer = run), 1), clearInterval: () => (timer = null),
+    setInterval: run => (assert.equal(timer, null, "playing twice at once"), (timer = run), 1), clearInterval: () => (timer = null),
     requestAnimationFrame: run => ((frame = run), 1), cancelAnimationFrame: () => (frame = null),
   };
   vm.runInContext(script, vm.createContext(context));
@@ -102,7 +107,31 @@ function open(data = song, { latency = 0, decode = async name => ({ name, durati
     get lit() { return byId.bars.children.findIndex(bar => bar.classList.contains("now")); },
     /** Seconds of song at the "now" line. */
     get shown() { return vm.runInContext("position()", context); },
+    /** Seconds of song that the strip has at the line. */
+    get strip() {
+      const x = Number(byId.strip.style.transform.match(/translate3d\((.*?)px/)[1]);
+      return vm.runInContext(`(nowX - ${x}) / scale`, context);
+    },
+    notes: () => byId.strip.children.filter(item => item.className === "note"),
+    /** Stop the audio clock, as the system does for a call; `told` is whether the page hears of it. */
+    halt(told) {
+      halted = time - lost;
+      if (told) { state = "suspended"; changed?.(); }
+    },
     press: () => page.fire("keydown", { code: "KeyP" }),
+    /** Press a key on a control; returns whether the browser's own action was prevented. */
+    key(code, target = "body", more = {}) {
+      let prevented = false;
+      const matches = list => list.split(", ").includes(target);
+      page.fire("keydown", { code, key: code, target: { matches }, preventDefault() { prevented = true; }, ...more });
+      return prevented;
+    },
+    /** Click the strip at `time`, as it is drawn now. */
+    clickAt(time) {
+      const x = vm.runInContext(`nowX + (${time} - origin) * scale`, context);
+      byId.view.fire("pointerdown", { button: 0, clientX: x });
+      byId.view.fire("pointerup", { clientX: x });
+    },
     pick: i => byId.bars.children[i].fire("click"),
     choose(name, value) {
       radios[name].forEach(radio => { radio.checked = radio.value === value; });
@@ -122,6 +151,7 @@ function open(data = song, { latency = 0, decode = async name => ({ name, durati
     },
   };
 }
+const near = (actual, expected, by = .03) => assert.ok(Math.abs(actual - expected) < by, `${actual}, not ${expected}`);
 const recordings = player => player.started.filter(sound => sound.name && !sound.node.off);
 
 test("the next bar never lights up at the end of a section", () => {
@@ -251,4 +281,122 @@ test("a recording that can't be decoded leaves the piano playing, and says so", 
   assert.equal(player.byId.play.disabled, false);
   player.press();
   assert.equal(player.playing, true);
+});
+
+test("a new place is taken while a recording loads, and the sound goes on", () => {
+  const player = open(song, { decode: () => new Promise(() => {}) });
+  player.press();
+  player.go(1);
+  player.choose("sound", "backing");
+  for (const [move, place] of [
+    [() => player.clickAt(5), 5],
+    [() => player.byId.view.fire("keydown", { key: "ArrowLeft" }), 2],
+    [() => player.byId.restart.fire("click"), 0],
+  ]) {
+    const before = player.started.length;
+    move();
+    assert.equal(player.playing, true);
+    assert.ok(player.started.length > before);
+    player.go(player.time + .1);
+    near(player.shown, place);
+    near(player.strip, place);
+  }
+  player.press();
+  player.clickAt(6);                                  // Play has to wait now, but the place is taken
+  assert.equal(player.playing, false);
+  near(player.shown, 6);
+  near(player.strip, 6);
+});
+
+test("with reduced motion the strip steps before the first bar and after the last", () => {
+  const later = list => list.map(e => ({ ...e, start: e.start + 5, end: e.end + 5 }));
+  const simple = { ...song.simple, cells: later(cells), chords: later(chords), events: later(song.simple.events) };
+  const player = open({ ...song, simple, detailed: null, beats: song.beats.map(b => b + 5), length: 20 }, { calm: true });
+  player.press();
+  const places = new Set();
+  player.go(20, () => places.add(player.strip.toFixed(3)));
+  // Four beats at a time from 0 and from 13, where the bars end, and the four bars.
+  assert.deepEqual([...places].map(Number), [0, 4, 5, 7, 9, 11, 13, 17]);
+});
+
+test("a click past the end stays at the end", () => {
+  for (const time of [9.97, 10.5]) {
+    for (const playing of [false, true]) {
+      const player = open();
+      if (playing) { player.press(); player.go(9); }
+      player.clickAt(time);
+      player.go(player.time + .2);
+      assert.equal(player.playing, false);
+      near(player.shown, 10);
+      near(player.strip, 10);
+    }
+  }
+});
+
+test("the strip waits while the audio clock stands still", () => {
+  const player = open();
+  player.press();
+  player.go(2);
+  player.halt(false);
+  const places = [];
+  player.go(4, () => places.push(player.strip));
+  assert.deepEqual(places, [...places].sort((a, b) => a - b));    // never back
+  near(places.at(-1), places[0], .06);
+});
+
+test("when the system stops the audio, the player pauses, and Play goes on from there", () => {
+  const player = open();
+  player.press();
+  player.go(2);
+  player.halt(true);
+  assert.equal(player.playing, false);
+  assert.equal(player.byId["play-label"].textContent, "Play");
+  player.go(4);
+  near(player.strip, 1.92);
+  player.press();
+  player.go(5);
+  assert.equal(player.playing, true);
+  near(player.shown, 1.92 + .92, .05);
+});
+
+test("a note that is jumped over fades like the others", () => {
+  const player = open();
+  player.press();
+  player.go(2.58);
+  player.press();
+  player.byId.view.fire("wheel", { deltaX: 1.2 * 92, deltaY: 0 });   // from 2.5 to 3.7, past the note at 3
+  near(player.shown, 3.7);
+  assert.deepEqual(player.notes().map(note => note.classList.contains("past")), [true, true]);
+});
+
+test("Space plays and pauses, and never scrolls", () => {
+  const player = open();
+  assert.equal(player.key("Space"), true);
+  assert.equal(player.playing, true);
+  assert.equal(player.key("Space", "body", { repeat: true }), true);   // held down
+  assert.equal(player.playing, true);
+  assert.equal(player.key("Space", "body", { metaKey: true }), false);
+  assert.equal(player.playing, true);
+  player.key("Space");
+  assert.equal(player.playing, false);
+});
+
+test("Space on a control works the control only for someone who came by keyboard", () => {
+  const player = open();
+  const button = "button", checkbox = "input[type=checkbox]", radio = "input[type=radio]";
+  for (const control of [button, checkbox, radio]) {
+    player.page.fire("pointerdown");                  // it was clicked
+    const before = player.playing;
+    assert.equal(player.key("Space", control), true, control);
+    assert.equal(player.playing, !before, control);
+  }
+  player.key("Tab");
+  for (const control of [button, checkbox]) {
+    const before = player.playing;
+    assert.equal(player.key("Space", control), false, control);
+    assert.equal(player.playing, before, control);
+  }
+  const before = player.playing;                      // the arrows choose a radio, so Space is free there
+  assert.equal(player.key("Space", radio), true);
+  assert.equal(player.playing, !before);
 });

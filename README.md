@@ -26,7 +26,7 @@ This creates a folder `My Song/` beside the MP3 and opens its `player.html` in y
 
 | File | Contents |
 |---|---|
-| `player.html` | the player: the scrolling chords and notes, the recording, a piano sound and the sheet music in one page of 5 to 10 MB. It works offline |
+| `player.html` | the player: the scrolling chords and notes, the recording, a piano sound and the sheet music in one page of 4 to 10 MB. It works offline |
 | `chords.txt` | the chord sheet: four bars per row, a dot for each beat on which the chord continues, with the sung notes (simple melody) below |
 | `sheet.pdf` | sheet music: the simple melody on a staff, with chord names above. A bar without singing has one slash per beat |
 | `sheet-detailed.pdf` | the same with the detailed melody |
@@ -59,7 +59,8 @@ eighth notes, while `sheet-detailed.pdf` keeps sixteenths. `melody.mid`, the Voi
 - **Loop** repeats the section.
 - **Simple / Detailed** changes the notes on the strip, the piano melody and the sheet music, also while it plays.
 - **Sheet music**, at the top right, opens the pages beside the strip, with **Download PDF**. Escape closes it.
-- The P key plays and pauses. On the strip, the arrow keys go to the next or previous bar, and Home and End
+- Space plays and pauses, and so does P. If you use Tab to get to a button or checkbox, Space works that
+  instead, and P still plays and pauses. On the strip, the arrow keys go to the next or previous bar, and Home and End
   to the first and last. Everything else works from the keyboard too.
 - If your Mac is set to reduce motion, the strip steps from bar to bar instead of scrolling.
 - Bars have the same numbers as in the sheet music.
