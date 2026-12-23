@@ -1,0 +1,151 @@
+:root {
+  color-scheme: light dark;
+  --page: #f7f9f9; --ink: #16211f; --quiet: #556461; --line: #a9b7b3;
+  --picked: #d9ebe6; --now: #0d6456; --on-now: #ffffff;
+  --lane: #eaf0ee; --section: rgb(13 100 86 / .08); --chord: #ffffff; --voice: #a5cdc2;
+  --side: clamp(.75rem, 3vw, 2.5rem);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #18201f; --ink: #e4ebe9; --quiet: #9fb0ab; --line: #566661;
+    --picked: #263f39; --now: #86d9c6; --on-now: #0c1d19;
+    --lane: #101716; --section: rgb(134 217 198 / .08); --chord: #263531; --voice: #35594f;
+  }
+  .pages img { filter: invert(.9); }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { scroll-padding-top: 5rem; }
+body {
+  margin: 0; padding: 1.5rem 0 4rem; background: var(--page); color: var(--ink);
+  font: 1rem/1.4 "Avenir Next", Avenir, system-ui, sans-serif;
+}
+header, .controls, .map { padding-inline: var(--side); }
+header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+h1 { margin: 0; font-size: 1.75rem; line-height: 1.25; font-weight: 600; overflow-wrap: anywhere; }
+h2 { margin: 0; font-size: 1.15rem; font-weight: 600; }
+p { margin: 0; color: var(--quiet); }
+.facts { display: flex; flex-wrap: wrap; gap: 0 1.5rem; margin-top: .25rem; }
+
+button, input { font: inherit; color: inherit; accent-color: var(--now); }
+button, label { cursor: pointer; }
+.button {
+  display: inline-flex; align-items: center; justify-content: center; gap: .5rem;
+  min-height: 2.5rem; padding: 0 1rem; white-space: nowrap; text-decoration: none; color: inherit;
+  border: 1px solid var(--line); border-radius: .4rem; background: none;
+}
+.button:hover { background: var(--picked); }
+.button svg { width: 1rem; height: 1rem; fill: currentColor; }
+.button.main { min-width: 6.5rem; font-weight: 600; background: var(--now); border-color: var(--now); color: var(--on-now); }
+.button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 3px solid var(--now); outline-offset: 2px; }
+
+.controls {
+  position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center;
+  gap: .5rem 1rem; margin-top: .75rem; padding-block: .6rem; background: var(--page);
+}
+.controls > span { display: inline-flex; gap: .75rem; }
+.controls label { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.5rem; }
+.choice { display: inline-flex; flex-wrap: wrap; padding: 2px; border: 1px solid var(--line); border-radius: .4rem; }
+.controls .choice label { min-height: calc(2.5rem - 6px); padding: 0 .8rem; border-radius: .25rem; white-space: nowrap; }
+.choice input { position: absolute; opacity: 0; pointer-events: none; }
+.choice label:hover { background: var(--picked); }
+.choice label:has(:checked) { background: var(--now); color: var(--on-now); }
+.choice label:has(:focus-visible) { outline: 3px solid var(--now); outline-offset: 2px; }
+#notice:empty { display: none; }
+
+/* The song moves past the line. Everything in the strip is placed once and only the strip moves. */
+.view {
+  position: relative; overflow: hidden; height: clamp(20rem, 52vh, 30rem);
+  background: var(--lane); cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none;
+  --chord-top: 2.4rem; --chord-height: 5rem; --lane-top: 9rem; --note: 1.3rem;
+}
+.view.unsung { height: 11.5rem; --chord-height: 7.5rem; }
+.view.dragging { cursor: grabbing; }
+.view:focus-visible { outline-offset: -3px; }
+.strip { position: absolute; inset: 0 auto 0 0; width: 0; will-change: transform; }
+.strip > * { position: absolute; }
+.stretch { top: 0; bottom: 0; background: var(--section); border-inline: 5px double var(--now); }
+.line { top: 0; bottom: 0; padding: .45rem .5rem; border-left: 1px solid var(--line); white-space: nowrap; font-size: .85rem; line-height: 1.2; color: var(--quiet); }
+.beat { top: calc(var(--chord-top) - .55rem); height: .3rem; border-left: 1px solid var(--line); }
+.chord {
+  top: var(--chord-top); height: var(--chord-height); overflow: hidden; border-radius: .5rem;
+  background: var(--chord); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 55%, transparent);
+  font-weight: 600; white-space: nowrap;
+}
+.chord span { position: absolute; top: 0; left: .75rem; line-height: var(--chord-height); }
+.chord b { font-size: 1.35em; font-weight: 600; }
+.chord .held { padding-left: .75rem; border-left: 1px solid var(--line); font-weight: 400; opacity: .6; }
+.chord.rest { background: none; font-weight: 400; color: var(--quiet); }
+.note {
+  top: calc(var(--lane-top) + (100% - var(--lane-top) - 1rem - var(--note)) * var(--pitch)); height: var(--note);
+  overflow: hidden; border-radius: .3rem; background: var(--voice); text-align: center;
+  font-size: .82rem; line-height: var(--note); font-weight: 500; white-space: nowrap;
+}
+.chord.now, .note.now { background: var(--now); color: var(--on-now); box-shadow: none; }
+.octave {
+  position: absolute; left: 0; right: 0; height: 0; padding-left: var(--side); font-size: .78rem; line-height: 0; color: var(--quiet);
+  top: calc(var(--lane-top) + (100% - var(--lane-top) - 1rem - var(--note)) * var(--pitch) + var(--note) / 2);
+  border-top: 1px dashed color-mix(in srgb, var(--line) 45%, transparent);
+}
+.octave span { background: var(--lane); padding-right: .4rem; }
+/* What has been played fades back, so the eye stays right of the line. */
+.chord, .note { transition: opacity .25s; }
+.past { opacity: .4; }
+.mark { position: absolute; top: 0; bottom: 0; left: var(--now-x); width: 2px; margin-left: -1px; background: var(--now); box-shadow: 0 0 0 1px var(--lane); pointer-events: none; }
+.mark::before { content: ""; position: absolute; top: 0; left: -6px; border: 7px solid transparent; border-top: 9px solid var(--now); border-bottom: 0; }
+
+/* The whole song at a glance, to pick a section from. Bars run on like a chord chart. */
+.map { container-type: inline-size; margin-top: 1.25rem; }
+.section { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; min-height: 2.5rem; }
+#picked { font-weight: 600; }
+.bars { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); row-gap: .6rem; margin-top: .75rem; padding-left: 1px; }
+.bar {
+  position: relative; min-width: 0; padding: .3rem .6rem .45rem; margin-left: -1px;
+  display: flex; flex-direction: column; text-align: left;
+  background: none; border: 0; border-left: 1px solid var(--line); border-right: 1px solid var(--line);
+}
+.bar:hover { box-shadow: inset 0 -2px var(--line); }
+.bar:focus-visible { z-index: 1; outline-offset: -1px; }
+.bar[aria-pressed="true"] { background: var(--picked); }
+/* The section's ends look like repeat signs. */
+.bar.from { border-left: 5px double var(--now); }
+.bar.to { border-right: 5px double var(--now); }
+.bar.now { background: var(--now); color: var(--on-now); }
+.number { font-size: .78rem; color: var(--quiet); }
+.bar.now .number { color: inherit; }
+.beats { display: flex; flex-wrap: wrap; width: 100%; font-weight: 600; line-height: 1.35; }
+.beats > * { flex: 1 1 0; min-width: min-content; padding-right: .3em; }
+.dot { font-weight: 400; opacity: .55; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@container (max-width: 68rem) { .bars { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@container (max-width: 30rem) { .bars { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.sheet {
+  position: fixed; inset: 0 0 0 auto; z-index: 4; flex-direction: column;
+  width: min(46vw, 50rem); height: 100%; max-width: none; max-height: none; margin: 0; padding: 0;
+  border: 0; border-left: 1px solid var(--line); background: var(--page); color: var(--ink);
+}
+.sheet[open] { display: flex; animation: open .2s ease-out; }
+@keyframes open { from { transform: translateX(2rem); opacity: 0; } }
+.sheet header { align-items: center; flex-wrap: wrap; padding: 1.5rem 1.25rem .75rem; }
+.sheet header span { display: inline-flex; gap: .5rem; }
+.sheet p { padding: 0 1.25rem .75rem; }
+.pages { flex: 1; overflow: auto; padding: 0 1.25rem 1.25rem; }
+.pages img { display: block; width: 100%; margin-bottom: 1rem; background: #fff; }
+body.beside { padding-right: min(46vw, 50rem); }
+
+@media (max-width: 56rem) {
+  .sheet { width: 100%; border: 0; }
+  body.beside { padding-right: 0; }
+}
+@media (max-width: 40rem) {
+  html { scroll-padding-top: 11rem; }
+  body { padding-top: 1rem; }
+  h1 { font-size: 1.35rem; }
+  .controls { gap: .5rem .75rem; }
+  .controls { padding-block: .4rem; }
+  .controls .choice label { padding: 0 .5rem; }
+  .view { --chord-height: 4rem; --lane-top: 7.75rem; height: clamp(18rem, 46vh, 24rem); }
+}
+@media (prefers-reduced-motion: reduce) { .sheet[open] { animation: none; } }
