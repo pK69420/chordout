@@ -1,0 +1,74 @@
+import librosa
+import numpy as np
+import pretty_midi
+import pytest
+
+from chordout.melody import frames_to_notes, transcribe, write_midi
+from chordout.song import Note
+
+STEP = 0.01
+HOP = 512 / 22050  # pyin's frame spacing, coarser than STEP
+
+
+def notes_from(*parts):   # (midi pitch or None, seconds)
+    midi = np.concatenate([np.full(round(s / STEP), np.nan if p is None else p) for p, s in parts])
+    return frames_to_notes(librosa.midi_to_hz(midi), np.arange(len(midi)) * STEP)
+
+
+def test_pitch_change_splits():
+    notes = notes_from((60, .5), (64, .5))
+    assert [n.midi for n in notes] == [60, 64]
+    assert notes[1].start == pytest.approx(.5, abs=.03)
+
+
+def test_silence_splits_same_pitch():
+    assert [n.midi for n in notes_from((60, .5), (None, .2), (60, .5))] == [60, 60]
+
+
+def test_vibrato_is_one_note():
+    t = np.arange(0, 1, STEP)
+    f0 = librosa.midi_to_hz(69 + .4 * np.sin(2 * np.pi * 5.5 * t))
+    assert [n.midi for n in frames_to_notes(f0, t)] == [69]
+
+
+def test_blip_is_dropped():
+    assert notes_from((None, .3), (72, .04), (None, .3)) == []
+
+
+def test_silence_has_no_notes():
+    assert notes_from((None, 1)) == []
+
+
+def test_run_shorter_than_filter_is_kept():
+    assert [n.midi for n in notes_from((None, .2), (60, .12), (None, .2))] == [60]
+
+
+def test_fast_glide_leaves_no_trail():
+    midi = np.concatenate([np.full(20, 60), np.linspace(60, 67, 12), np.full(20, 67)])
+    notes = frames_to_notes(librosa.midi_to_hz(midi), np.arange(len(midi)) * HOP)
+    assert [n.midi for n in notes] == [60, 67]
+
+
+def test_notes_touching_both_ends_are_plain_and_ordered():
+    f0 = librosa.midi_to_hz(np.repeat([60., 62.], 20))
+    first, second = frames_to_notes(f0, np.arange(40) * HOP)
+    assert first.start == 0
+    assert first.end <= second.start
+    assert second.end == pytest.approx(40 * HOP)
+    assert [type(v) for v in (first.start, first.end, first.midi)] == [float, float, int]
+
+
+def test_real_tone():
+    tone = .5 * np.sin(2 * np.pi * 440 * np.arange(22050) / 22050)
+    assert [n.midi for n in transcribe(tone, 22050)] == [69]
+
+
+def test_midi_round_trip(tmp_path):
+    write_midi([Note(.5, 1, 60)], 92, tmp_path / "m.mid")
+    note = pretty_midi.PrettyMIDI(str(tmp_path / "m.mid")).instruments[0].notes[0]
+    assert (note.pitch, note.start) == (60, pytest.approx(.5, abs=.01))
+
+
+def test_midi_tempo_defaults_to_120(tmp_path):
+    write_midi([Note(.5, 1, 60)], None, tmp_path / "m.mid")
+    assert pretty_midi.PrettyMIDI(str(tmp_path / "m.mid")).get_tempo_changes()[1][0] == 120
