@@ -16,9 +16,9 @@ import soundfile
 
 from chordout import models
 from chordout.melody import has_singing, transcribe, write_midi
-from chordout.names import estimate_key
-from chordout.sheet import render_sheet
-from chordout.song import Song
+from chordout.names import chord_pitches, estimate_key
+from chordout.sheet import even_bars, even_beats, render_sheet
+from chordout.song import Chord, Song
 
 SILENCE = 1e-3  # peak level, about -60 dB
 
@@ -58,19 +58,39 @@ def _load(path: Path) -> tuple[np.ndarray, int]:
     return audio, int(sr)
 
 
+def _chords_of(instrumental: np.ndarray, sr: int) -> list[Chord]:
+    """Chords read better without the voice; the model wants a file."""
+    with tempfile.TemporaryDirectory(prefix="chordout-") as temporary:
+        path = Path(temporary) / "instrumental.wav"
+        # Float, because a stem can peak above full scale.
+        soundfile.write(path, instrumental.T, sr, subtype="FLOAT")
+        return models.recognise_chords(path)
+
+
+def _chord_tones(chords: list[Chord]) -> np.ndarray:
+    """How long each of the 12 pitch classes from C sounds in the chords."""
+    totals = np.zeros(12)
+    for chord in chords:
+        for pitch in {note % 12 for note in chord_pitches(chord.label)}:
+            totals[pitch] += chord.end - chord.start
+    return totals
+
+
 def analyse(path: Path) -> tuple[Song, np.ndarray, np.ndarray, int]:
     """The song, its vocals and instrumental (channels-first), and their sample rate."""
     _say("Reading audio...")
     audio, sr = _load(path)
-    _say("Recognising chords...")
-    chords = models.recognise_chords(path)
-    _say("Finding beats...")
-    beats, downbeats = models.find_beats(audio, sr)
-    _say("Estimating key...")
-    key, flats = estimate_key(librosa.feature.chroma_cqt(y=audio, sr=sr).mean(axis=1))
-    tempo = float(60 / np.median(np.diff(beats))) if len(beats) > 1 else None
     _say("Separating the voice...")
     vocals, instrumental, stem_sr = models.separate(path)
+    _say("Recognising chords...")
+    chords = _chords_of(instrumental, stem_sr)
+    _say("Finding beats...")
+    beats, downbeats = models.find_beats(audio, sr)
+    beats = even_beats(beats)
+    downbeats = even_bars(beats, downbeats)
+    tempo = float(60 / np.median(np.diff(beats))) if len(beats) > 1 else None
+    _say("Estimating key...")
+    key, flats = estimate_key(_chord_tones(chords))
     notes = []
     if has_singing(vocals, instrumental):
         _say("Writing down the melody...")

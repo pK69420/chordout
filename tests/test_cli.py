@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -40,7 +41,7 @@ def no_models(monkeypatch):
     monkeypatch.setattr(models, "separate", lambda path: (*stems() * [[[0]], [[1]]], 44100))
 
 
-def wav(path, seconds=6.0, level=0.5):   # long enough for librosa's key estimate
+def wav(path, seconds=6.0, level=0.5):
     t = np.arange(int(22050 * seconds)) / 22050
     soundfile.write(path, level * np.sin(2 * np.pi * 440 * t), 22050)
     return path
@@ -160,6 +161,49 @@ def test_analyse_skips_the_melody_of_faint_leakage(tmp_path, no_models, monkeypa
     tone = np.tile(.5 * np.sin(2 * np.pi * 440 * np.arange(44100) / 44100), (2, 1))
     monkeypatch.setattr(models, "separate", lambda path: (tone * .003, tone, 44100))
     assert cli.analyse(wav(tmp_path / "tone.wav"))[0].notes == []
+
+
+@pytest.mark.parametrize("error", [None, RuntimeError])
+def test_chords_come_from_the_instrumental_in_a_temporary_file(tmp_path, no_models, monkeypatch, error):
+    vocals, instrumental = stems() * [[[0]], [[20]]]    # peaks well above full scale
+    monkeypatch.setattr(models, "separate", lambda path: (vocals, instrumental, 44100))
+    heard = []
+
+    def recognise(path):
+        heard.append((path, *soundfile.read(path)))
+        if error:
+            raise error
+        return []
+
+    monkeypatch.setattr(models, "recognise_chords", recognise)
+    tone = wav(tmp_path / "tone.wav")
+    if error:
+        with pytest.raises(error):
+            cli.analyse(tone)
+    else:
+        cli.analyse(tone)
+    (path, audio, sr), = heard
+    assert path != tone and sr == 44100
+    assert np.abs(instrumental).max() > 1
+    assert audio == pytest.approx(instrumental.T, abs=1e-6)
+    assert not Path(path).exists()
+
+
+def test_analyse_takes_the_key_from_the_chord_tones(tmp_path, no_models, monkeypatch):
+    labels = ["G:maj", "E:min7", "A:min7", "D:7", "G:maj", "B:7", "E:min7", "C:maj", "D:7", "G:maj"]
+    monkeypatch.setattr(models, "recognise_chords",
+                        lambda path: [Chord(i, i + 1, label) for i, label in enumerate(labels)])
+    song = cli.analyse(wav(tmp_path / "tone.wav"))[0]    # the audio itself is an A
+    assert (song.key, song.flats) == ("G", False)
+
+
+def test_analyse_evens_the_beats_and_bars(tmp_path, no_models, monkeypatch):
+    beats = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 6.5, 7.0, 7.5, 8.0]
+    monkeypatch.setattr(models, "find_beats", lambda audio, sr: (beats, [0.0, 2.0, 4.0, 6.0]))
+    song = cli.analyse(wav(tmp_path / "tone.wav"))[0]
+    assert song.beats == [i / 2 for i in range(17)]
+    assert song.downbeats == [0.0, 2.0, 4.0, 6.0]     # bars of four now, so nothing to merge
+    assert song.tempo == pytest.approx(120)
 
 
 @pytest.mark.parametrize("error", [KeyboardInterrupt, OSError])

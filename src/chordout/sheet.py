@@ -1,8 +1,9 @@
 """Chords and sung notes laid out in bars, as text."""
 
 from bisect import bisect_right
+from collections import Counter
 from dataclasses import dataclass
-from statistics import median
+from statistics import median, median_low
 
 from chordout.names import chord_name, note_name
 from chordout.song import Chord, Song
@@ -23,6 +24,50 @@ def _nearest(beats: list[float], time: float) -> int:
 def _grid_end(beats: list[float]) -> float:
     """The last beat lasts as long as a typical one."""
     return beats[-1] + median([b - a for a, b in zip(beats, beats[1:])] or [0])
+
+
+def even_beats(beats: list[float]) -> list[float]:
+    """Where the beat model mixed two levels, split the long gaps so all beats are at the short one."""
+    gaps = [b - a for a, b in zip(beats, beats[1:])]
+    if not gaps:
+        return beats
+    # median_low is a gap that occurs, so an even mix of the levels doesn't average to neither.
+    typical = median_low(gaps)
+
+    def common(length: float) -> bool:
+        return sum(abs(gap / length - 1) <= 0.2 for gap in gaps) >= 0.05 * len(gaps)
+
+    for short in (typical / 2, typical):
+        if common(short) and common(2 * short):
+            break
+    else:
+        return beats
+    out = []
+    for start, gap in zip(beats, gaps):
+        parts = max(1, round(gap / short))
+        if parts > 4:  # a pause, not missed beats
+            parts = 1
+        out += [start + gap * i / parts for i in range(parts)]
+    return [*out, beats[-1]]
+
+
+def even_bars(beats: list[float], downbeats: list[float]) -> list[float]:
+    """Downbeats, on their beats, with two neighbouring half bars merged into one."""
+    if not beats:
+        return []
+    starts = sorted({_nearest(beats, time) for time in downbeats})
+    lengths = [after - first for first, after in zip(starts, [*starts[1:], len(beats)])]
+    covered = Counter()
+    for length in lengths:
+        covered[length] += length
+    main = max(covered, key=covered.get, default=0)
+    kept = []
+    i = 0
+    while i < len(starts):
+        kept.append(beats[starts[i]])
+        halves = lengths[i : i + 2]
+        i += 2 if len(halves) == 2 and halves[0] * 2 == halves[1] * 2 == main else 1
+    return kept
 
 
 def snap_chords(chords: list[Chord], beats: list[float]) -> dict[int, str]:

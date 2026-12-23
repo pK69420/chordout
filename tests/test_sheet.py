@@ -1,6 +1,9 @@
 import dataclasses
 
-from chordout.sheet import Cell, bar_starts, cells, render_sheet, snap_chords
+import pytest
+
+from chordout.sheet import (Cell, bar_starts, cells, even_bars, even_beats, render_sheet,
+                            snap_chords)
 from chordout.song import Chord, Note, Song
 
 
@@ -71,3 +74,54 @@ def test_uneven_bars_and_notes_outside_the_beats():
     got = cells(song(beats=[1., 2., 3., 4.], downbeats=[1., 2.], chords=[],
                      notes=[Note(0, .5, 60), Note(9, 10, 62)]))
     assert got == [Cell(1., 2., "N.C.", "C4"), Cell(2., 5., "N.C. . .", "D4")]
+
+def seconds(*gaps):
+    return [float(sum(gaps[:i])) for i in range(len(gaps) + 1)]
+
+def test_even_beats_are_unchanged():
+    beats = seconds(*[.5, .52, .48] * 10)
+    assert even_beats(beats) == beats
+
+@pytest.mark.parametrize("gaps", [
+    [1.0] * 6 + [.5] * 4,      # mostly the long level: the median is twice the short one
+    [.5] * 6 + [1.0] * 4,      # mostly the short level
+    [.5] * 5 + [1.0] * 5,
+    [.5] * 8 + [1.0, 1.5, 2.0],   # up to four short levels are split
+])
+def test_mixed_beat_levels_are_evened(gaps):
+    assert even_beats(seconds(*gaps)) == seconds(*[.5] * int(sum(gaps) / .5))
+
+def test_long_pause_is_not_filled():
+    beats = seconds(*[.5] * 10, 3.0, *[.5] * 10)
+    assert even_beats(beats) == beats
+    mixed = even_beats(seconds(*[1.0] * 6, 3.0, *[.5] * 4))
+    assert max(b - a for a, b in zip(mixed, mixed[1:])) == 3.0
+
+@pytest.mark.parametrize("beats", [[], [1.0]])
+def test_too_few_beats_to_even(beats):
+    assert even_beats(beats) == beats
+    assert even_bars(beats, []) == []
+    assert even_bars(beats, beats) == beats
+
+def bars(*lengths, pickup=0):
+    """Beats one second apart, and a downbeat at the start of each bar."""
+    beats = [float(i) for i in range(pickup + sum(lengths))]
+    return beats, [float(pickup + sum(lengths[:i])) for i in range(len(lengths))]
+
+def test_two_half_bars_are_merged():
+    assert even_bars(*bars(4, 4, 2, 2, 4)) == [0.0, 4.0, 8.0, 12.0]
+
+@pytest.mark.parametrize("lengths, pickup", [
+    ((3, 3, 3, 3), 0),          # waltz
+    ((3, 3, 3), 1),
+    ((4, 4, 4), 2),
+    ((2, 4, 4, 4), 2),          # a pickup does not pair with a half bar
+    ((4, 2, 4, 4), 0),          # a lone half bar
+    ((4, 1, 1, 4, 5, 4), 0),
+])
+def test_other_bars_are_left_alone(lengths, pickup):
+    beats, downbeats = bars(*lengths, pickup=pickup)
+    assert even_bars(beats, downbeats) == downbeats
+
+def test_kept_downbeats_are_beats():
+    assert even_bars([0., 1., 2., 3.], [0.02, 1.97]) == [0.0, 2.0]
