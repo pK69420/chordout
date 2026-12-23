@@ -335,12 +335,12 @@ def test_analyse_transcribes_the_voice(tmp_path, no_models, monkeypatch):
     def split(audio, sr, phrases):
         assert audio == pytest.approx(voice.mean(axis=0)) and sr == 44100
         assert phrases == [(0, len(audio))]
-        return [[(0.0, .4, 69.0), (.4, .5, 70.0), (.5, .9, 69.0)]], [[(0.0, .9, 69.0)]]
+        return [[(0.0, .4, 69.0), (.4, .5, 71.0), (.5, .9, 69.0)]], [[(0.0, .9, 69.0)]]
 
     monkeypatch.setattr(models, "track_pitch", track)
     monkeypatch.setattr(models, "split_notes", split)
     song, vocals, instrumental, sr = cli.analyse(wav(tmp_path / "tone.wav"))
-    assert [n.midi for n in song.notes] == [69, 70, 69]
+    assert [n.midi for n in song.notes] == [69, 71, 69]
     assert [n.midi for n in song.simple] == [69]
     assert vocals is voice and instrumental is band and sr == 44100
 

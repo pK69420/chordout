@@ -61,9 +61,12 @@ starts a new note only where the model is surer of one, and a note under 0.16 s 
 neighbour within 2 semitones, without a new syllable, becomes part of it. Detailed does that only under 0.08 s.
 Both leave out short, far leaps where the pitch was unsure.
 
-A pitch sung between two semitones is written as the one that belongs to the key or to the chord at that moment.
-A note outside both is written only if it was sung within a quarter of a semitone of it. If too much of the singing
-is clearly outside the estimated key, each pitch simply goes to the nearest semitone.
+A voice slides up into a note, dips inside it and falls away at its end. So a note gets the pitch the voice reaches:
+the middle pitch of the half of the note where it is highest, without the first and last fifth.
+
+A pitch outside the key and the chord at that moment is written only if the voice holds it, within a quarter of a
+semitone. Otherwise the note becomes the nearest one that belongs. If too much of the singing is clearly outside the
+estimated key, each pitch simply goes to the nearest semitone.
 
 Where a phrase of the melody repeats, the repeats settle a doubtful note together. If they differ on it by one semitone,
 it is written the way most of them have it, provided their measured pitches together say the same. A difference of
@@ -174,7 +177,8 @@ If the folder already exists, chordout stops and leaves it alone.
 - Notes follow the singer's own tuning, so a singer far off pitch can come out a semitone too high or low.
   Rap and speech have no tuning to follow, so their notes are only roughly right.
 - Blue notes and other pitches meant to lie between two semitones are written as the one in the key or chord. A note
-  outside both that was sung a little off is lost the same way, and one sung in tune by accident stays.
+  outside both that is very short, slid through or sung a little off is lost the same way.
+- A voice that starts above a note and falls into it can be written a note too high.
 - Small differences between verses can be evened out: where a repeated phrase has a note a semitone higher or lower
   on purpose, it can be written like the other repeats. A mistake that most repeats share can spread to the others.
   Around a key change of a semitone, a few notes can still be pulled into the old key if the singing is unsteady.

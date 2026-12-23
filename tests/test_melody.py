@@ -64,8 +64,8 @@ def test_repeated_note_on_a_new_syllable_stays_two_notes():
 
 
 def test_versions_are_kept_apart():
-    ornament = in_a_row((60, .48), (61, .128), (60, .48))
-    assert pitches(ornament, [(0.0, 1.088, 60.0)]) == ([60, 61, 60], [60])
+    ornament = in_a_row((60, .48), (62, .128), (60, .48))
+    assert pitches(ornament, [(0.0, 1.088, 60.0)]) == ([60, 62, 60], [60])
 
 
 def syllables(seconds):   # one held pitch, sung again after a very short dip
@@ -197,8 +197,8 @@ def test_scoop_before_an_attack_keeps_the_pitch_of_the_whole_note():
 
 
 def test_real_quick_pitch_change_at_an_attack_survives():
-    voice = np.concatenate([tone(.1), quiet(.03), tone(1)])
-    curve = track([55] * 8 + [59] * 60)
+    voice = np.concatenate([tone(.15), quiet(.03), tone(1)])
+    curve = track([55] * 11 + [59] * 60)
     assert pitches([(0.0, 1.1, 59.0)], pitch=curve, voice=voice) == both(55, 59)
 
 
@@ -243,9 +243,16 @@ def test_no_tuning_is_removed_when_pitches_do_not_agree_on_one():
 IN_G = (67, .48), (69, .48), (71, .48), (72, .48), (74, .48), (76, .48), (78, .48), (79, .48)   # in tune, so no offset
 
 
-def in_g(pitch, **kwargs):   # how a pitch among clear notes of G major is written, in both versions
+def held(row):   # a voice that holds each note
+    return track(np.concatenate([np.full(round((end - start) / FRAME), midi) for start, end, midi in row]))
+
+
+def in_g(pitch, curve=None, **kwargs):   # how a pitch among clear notes of G major is written, in both versions
     row = in_a_row(*IN_G, (pitch, .48), *IN_G)
-    detailed, simple = pitches(row, **{"key": "G"} | kwargs)
+    voice = held(row)
+    if curve is not None:
+        voice.pitch_hz[240:270] = track(curve).pitch_hz
+    detailed, simple = pitches(row, pitch=voice, **{"key": "G"} | kwargs)
     assert detailed == simple and len(detailed) == len(row)
     assert detailed[:8] == detailed[9:] == [midi for midi, _ in IN_G]
     return detailed[8]
@@ -265,6 +272,18 @@ def test_pitch_between_two_notes_goes_to_the_one_in_the_key(sung, written):
     assert in_g(sung, key="Em") == written
 
 
+@pytest.mark.parametrize("sung", [
+    np.linspace(68, 72, 30),                        # a slide through it
+    np.r_[np.full(15, 68.6), np.full(15, 70.1)],    # reached late
+])
+def test_pitch_outside_the_key_that_is_not_held_goes_to_one_inside(sung):
+    assert in_g(70, sung) == 71
+
+
+def test_vibrato_around_a_note_outside_the_key_stays():
+    assert in_g(70, 70 + .5 * np.sin(2 * np.pi * 5.5 * np.arange(30) * FRAME)) == 70
+
+
 @pytest.mark.parametrize("label, sung, written", [
     ("B:maj", 74.6, 75), ("B:7", 75.4, 75), ("E:min", 74.6, 74), ("N", 74.6, 74),
     ("E:maj/3", 67.6, 68), ("B:maj", 69.6, 69),
@@ -282,8 +301,8 @@ def test_the_chord_is_the_one_at_the_middle_of_the_note():
 def test_key_that_does_not_fit_the_singing_changes_nothing():
     row = in_a_row(*IN_G, (69.4, .48), (70.4, .48), *IN_G)
     expected = [67, 69, 71, 72, 74, 76, 78, 79]
-    assert pitches(row, key="G") == both(*expected, 69, 71, *expected)
-    assert pitches(row, key="C#") == both(*expected, 69, 70, *expected)
+    assert pitches(row, pitch=held(row), key="G") == both(*expected, 69, 71, *expected)
+    assert pitches(row, pitch=held(row), key="C#") == both(*expected, 69, 70, *expected)
 
 
 def test_tuning_is_taken_off_before_the_key():
@@ -324,8 +343,7 @@ def test_clear_variation_between_repeats_stays():
 
 def test_pitch_between_the_ones_sung_is_no_pitch():
     # The tracker drops for a moment, so the median is on the slide between.
-    curve = [59] * 3 + [55.5] * 11 + [57.4, 57.6, 57.8] + [59] * 13
-    assert pitches([(0.0, .48, 59.0)], pitch=track(curve)) == both(59)
+    assert in_g(71, [71] * 3 + [67.5] * 11 + [69.4, 69.6, 69.8] + [71] * 13) == 71
 
 
 def test_vibrato_keeps_the_pitch_it_swings_around():
@@ -333,8 +351,25 @@ def test_vibrato_keeps_the_pitch_it_swings_around():
     assert pitches([(0.0, .96, 61.1)], pitch=track(curve)) == both(60)
 
 
-def test_slide_keeps_its_median_where_the_model_heard_no_longer_pitch():
-    assert pitches([(0.0, .48, 58.0)], pitch=track(np.linspace(56.5, 61.5, 30))) == both(59)
+@pytest.mark.parametrize("model, curve, written", [
+    (70, [69] * 16 + [70] + [71] * 13, 71),                      # climbs into the note
+    (70, [71] * 4 + [69] * 12 + [71] * 14, 71),                  # dips inside it
+    (70, [71] * 12 + [*np.linspace(71, 65, 18)], 71),            # falls away at its end
+    (69, [71] * 4 + [*np.linspace(71, 69, 4)] + [69] * 22, 69),  # comes down from the note before
+])
+def test_note_gets_the_pitch_the_voice_reaches(model, curve, written):
+    assert in_g(model, curve) == written
+
+
+def test_pitch_reached_far_from_the_model_must_be_held():
+    assert in_g(69, np.linspace(67, 75, 30)) == 69
+    assert in_g(69, [69] * 14 + [71] * 16) == 71
+
+
+def test_sliding_up_into_notes_does_not_change_the_tuning():
+    slides = [midi + rise for midi, _ in IN_G for rise in [0] * 18 + [.3] * 12]
+    row = in_a_row(*IN_G, (71.6, .48))
+    assert pitches(row, pitch=track(slides + [71.6] * 30))[0][-1] == 72
 
 
 def test_no_notes():
@@ -380,7 +415,7 @@ def test_fake_leaps_are_dropped(leap, dropped):
 
 
 def test_leap_without_neighbours_is_kept():
-    assert pitches([(0.0, .48, 60.0), (4.5, 4.66, 70.0), (8.7, 9.2, 60.0)]) == both(60, 70, 60)
+    assert pitches([(0.0, .48, 60.0), (4.5, 4.66, 69.0), (8.7, 9.2, 60.0)]) == both(60, 69, 60)
 
 
 def spans(*parts):   # phrases in seconds
