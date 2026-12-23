@@ -65,6 +65,10 @@ A pitch sung between two semitones is written as the one that belongs to the key
 A note outside both is written only if it was sung within a quarter of a semitone of it. If too much of the singing
 is clearly outside the estimated key, each pitch simply goes to the nearest semitone.
 
+Where a phrase of the melody repeats, the repeats settle a doubtful note together. If they differ on it by one semitone,
+it is written the way most of them have it, provided their measured pitches together say the same. A difference of
+two semitones or more stays, and so does a note held clearly on its own pitch.
+
 The time signature is guessed for the whole song, 3/4 or 4/4, and shown as an estimate. Each note is moved to
 the nearest sixteenth, or to a triplet where a stretch of the song is sung in triplets. If two notes land on the
 same step, they share it as 32nds; none is dropped or merged. A note also stays with its chord: one that spills
@@ -170,6 +174,8 @@ If the folder already exists, chordout stops and leaves it alone.
   Rap and speech have no tuning to follow, so their notes are only roughly right.
 - Blue notes and other pitches meant to lie between two semitones are written as the one in the key or chord. A note
   outside both that was sung a little off is lost the same way, and one sung in tune by accident stays.
+- Small differences between verses can be evened out: where a repeated phrase has a note a semitone higher or lower
+  on purpose, it can be written like the other repeats. A mistake that most repeats share can spread to the others.
 - Notes are usually moved by less than 50 ms, so small pushes and delays in the singing are lost; `heard` in
   `song.json` and the recording have them. A gap of a sixteenth or less between notes is closed. Swing comes out
   as sixteenths or triplets, and triplet sixteenths as plain ones.

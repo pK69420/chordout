@@ -1,6 +1,6 @@
 """The sung voice to notes, and notes to MIDI."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from pathlib import Path
 from statistics import median
@@ -10,9 +10,16 @@ import numpy as np
 import pretty_midi
 
 from chordout.names import chord_pitches, key_notes
+from chordout.repeats import repeated_bars, settle
 from chordout.song import Chord, Note
 
 Sung = tuple[float, float, float]  # start, end and unrounded MIDI pitch
+
+
+@dataclass
+class Voiced(Note):
+    pitch: float = 0.0  # before it was rounded to midi
+
 
 FAINT = 0.01  # 40 dB below the loudest second; leakage where nobody sings is fainter still
 FRAME = 0.016  # seconds between swift-f0's pitches
@@ -53,6 +60,8 @@ OUTSIDE_SEMITONES = 0.5
 # With more of the singing than this clearly outside the key, the key is wrong for it.
 # Measured: 4% in the right key and 17% and up in most others. The two a fifth away, 6% and 13%, pass too.
 OUTSIDE_SHARE = 0.15
+# A note is clear if STEADY_SHARE of its tracked pitches are this near the one written.
+CLEAR_SEMITONES = 0.25
 
 
 def _loudest_second(audio: np.ndarray, sr: int) -> float:
@@ -175,12 +184,24 @@ def _split(notes: list[Sung], attacks: np.ndarray) -> list[Sung]:
     return pieces
 
 
-def _sung_pitch(start: float, end: float, midi: float, pitch) -> float:
-    """The median tracked pitch in the middle of a note, or `midi` without good evidence against it."""
+def _tracked(start: float, end: float, pitch) -> tuple[np.ndarray, int]:
+    """The sure pitches in the middle of a note, and how many frames that middle has."""
     edge = 0.15 * (end - start)
     middle = (pitch.timestamps >= start + edge) & (pitch.timestamps < end - edge)
-    tracked = 69 + 12 * np.log2(pitch.pitch_hz[middle & (pitch.confidence > SURE)] / 440)
-    if len(tracked) < max(3, middle.sum() / 2):
+    return 69 + 12 * np.log2(pitch.pitch_hz[middle & (pitch.confidence > SURE)] / 440), int(middle.sum())
+
+
+def _is_clear(note: Note, tuning: float, pitch) -> bool:
+    """Whether a note was held in the middle of the semitone it is written as."""
+    tracked, _ = _tracked(note.start, note.end, pitch)
+    near = (abs(tracked - tuning - note.midi) <= CLEAR_SEMITONES).sum()
+    return bool(near >= max(STEADY_FRAMES, STEADY_SHARE * len(tracked)))
+
+
+def _sung_pitch(start: float, end: float, midi: float, pitch) -> float:
+    """The median tracked pitch in the middle of a note, or `midi` without good evidence against it."""
+    tracked, frames = _tracked(start, end, pitch)
+    if len(tracked) < max(3, frames / 2):
         return midi
     found = float(np.median(tracked))
     # A slide or a consonant passes through many pitches; a note of its own stays on one.
@@ -188,7 +209,7 @@ def _sung_pitch(start: float, end: float, midi: float, pitch) -> float:
     near_model = (abs(tracked - midi) <= STEADY_SEMITONES).sum()
     if np.ptp(tracked) > SLIDE_SEMITONES and steady < SUNG_SHARE * len(tracked) <= near_model:
         return midi
-    if abs(found - midi) > CLOSE_SEMITONES and steady < max(STEADY_FRAMES, STEADY_SHARE * middle.sum()):
+    if abs(found - midi) > CLOSE_SEMITONES and steady < max(STEADY_FRAMES, STEADY_SHARE * frames):
         return midi
     return found
 
@@ -228,12 +249,13 @@ def _join_transitions(notes: list[Note], limit: float, loudness: np.ndarray, gai
 
 def transcribe(
     voice: np.ndarray, sr: int, pitch, spans: list[tuple[int, int]],
-    detailed: list[list[Sung]], simple: list[list[Sung]], key: str, chords: list[Chord],
+    detailed: list[list[Sung]], simple: list[list[Sung]], key: str, chords: list[Chord], bars: list[float],
 ) -> tuple[list[Note], list[Note]]:
     """The detailed and the simple melody of a mono voice.
 
     `pitch` is its `models.track_pitch`; `detailed` and `simple` are from `models.split_notes` for `spans`.
-    `key` and `chords` settle a pitch between two semitones.
+    `key` and `chords` settle a pitch between two semitones,
+    and so do the repeats of a phrase, found with the times where `bars` start.
     """
     voice = librosa.resample(voice, orig_sr=sr, target_sr=RATE)
     gain = _new_sound(voice)
@@ -249,14 +271,28 @@ def transcribe(
     detailed, simple = ([(start, end, midi - tuning) for start, end, midi in notes] for notes in (detailed, simple))
     key_fits = _fits_key(detailed, key)
 
-    def named(sung: list[Sung], transition: float) -> list[Note]:
-        notes = _fitted(sung, key, chords) if key_fits else [Note(start, end, round(midi)) for start, end, midi in sung]
+    def written(sung: list[Sung]) -> list[Note]:
+        return _fitted(sung, key, chords) if key_fits else [Note(start, end, round(midi)) for start, end, midi in sung]
+
+    def named(sung: list[Sung], transition: float) -> list[Voiced]:
+        notes = [Voiced(note.start, note.end, note.midi, pitch=midi)
+                 for note, (_, _, midi) in zip(written(sung), sung)]
         notes = [note for i, note in enumerate(notes) if not _is_fake(notes, i, pitch.confidence)]
         return _join_transitions(notes, transition, loudness, gain)
 
-    melodies = named(detailed, DETAILED_TRANSITION), named(simple, SIMPLE_TRANSITION)
+    detailed, simple = named(detailed, DETAILED_TRANSITION), named(simple, SIMPLE_TRANSITION)
     # A voice too weak for one simple note is not singing.
-    return melodies if melodies[1] else ([], [])
+    if not simple:
+        return [], []
+    # From the simple melody for both, because extra ornaments hide what repeats.
+    groups = repeated_bars(simple, bars)
+
+    def agreed(notes: list[Voiced]) -> list[Note]:
+        midis = settle(notes, [note.pitch for note in notes], [_is_clear(note, tuning, pitch) for note in notes],
+                       bars, groups, lambda note, midi: written([(note.start, note.end, midi)])[0].midi)
+        return [Note(note.start, note.end, midi) for note, midi in zip(notes, midis)]
+
+    return agreed(detailed), agreed(simple)
 
 
 def write_midi(tracks: dict[str, list[Note]], tempo: float | None, path: Path) -> None:

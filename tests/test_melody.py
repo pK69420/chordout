@@ -34,12 +34,12 @@ def quiet(seconds):
     return np.zeros(round(seconds * SR))
 
 
-def melodies(detailed, simple=None, pitch=None, voice=None, key="C", chords=()):
+def melodies(detailed, simple=None, pitch=None, voice=None, key="C", chords=(), bars=()):
     """Transcribes notes as the model gives them; without `pitch` the tracker hears nothing."""
     pitch = track(np.full(1000, np.nan)) if pitch is None else pitch
     simple = detailed if simple is None else simple
     voice = quiet(16) if voice is None else voice
-    return transcribe(voice, SR, pitch, [(0, len(voice))], [detailed], [simple], key, chords)
+    return transcribe(voice, SR, pitch, [(0, len(voice))], [detailed], [simple], key, chords, bars)
 
 
 def in_a_row(*parts, start=0.0):   # (midi, seconds) one after the other
@@ -291,6 +291,31 @@ def test_tuning_is_taken_off_before_the_key():
     assert pitches(row, key="G")[0][8] == 69
 
 
+VERSE = 67, 71, 69, 66, 64, 67, 69, 71, 72, 71, 67, 62, 74, 71, 69, 67   # four bars of two seconds
+
+
+def verses(*fourth, sung=lambda seconds, midi: np.full(round(seconds / FRAME), midi)):
+    """The verse once for each pitch of its fourth note, how that is written, and everything else that is."""
+    row = in_a_row(*[(pitch, .5) for last in fourth for pitch in (*VERSE[:3], last, *VERSE[4:])])
+    curve = np.concatenate([sung(end - start, midi) for start, end, midi in row])
+    found = melodies(row, pitch=track(curve), voice=quiet(8 * len(fourth)), key="G",
+                     bars=[2.0 * i for i in range(4 * len(fourth) + 1)])
+    for notes in found:
+        assert [(n.start, n.end) for n in notes] == [(start, end) for start, end, _ in row]
+        assert all(type(n) is Note for n in notes)
+        assert [n.midi for i, n in enumerate(notes) if i % 16 != 3] == [m for i, m in enumerate(VERSE * len(fourth)) if i % 16 != 3]
+    return [[n.midi for n in notes[3::16]] for notes in found]
+
+
+def test_repeats_of_a_phrase_agree_on_a_doubtful_note():
+    assert verses(66.9, 66.4, 66.8) == [[67, 67, 67]] * 2
+
+
+def test_clear_variation_between_repeats_stays():
+    assert verses(66.9, 66.1, 66.8) == [[67, 66, 67]] * 2
+    assert verses(66.9, 65.1, 66.8) == [[67, 65, 67]] * 2
+
+
 def test_pitch_between_the_ones_sung_is_no_pitch():
     # The tracker drops for a moment, so the median is on the slide between.
     curve = [59] * 3 + [55.5] * 11 + [57.4, 57.6, 57.8] + [59] * 13
@@ -384,7 +409,7 @@ def test_short_pauses_are_where_long_singing_is_cut():
 def joined(left, right):   # two phrases that both hear 9 to 11 s
     voice = quiet(20)
     notes = [left, right]
-    simple = transcribe(voice, SR, track([np.nan]), [(0, 11 * SR), (9 * SR, 20 * SR)], notes, notes, "C", [])[1]
+    simple = transcribe(voice, SR, track([np.nan]), [(0, 11 * SR), (9 * SR, 20 * SR)], notes, notes, "C", [], [])[1]
     return [(n.start, n.end) for n in simple]
 
 

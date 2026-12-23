@@ -357,6 +357,18 @@ def test_analyse_fits_the_melody_to_key_and_chords(tmp_path, no_models, monkeypa
     assert [n.midi for n in song.notes] == [n.midi for n in song.simple] == [67, 71, 75, 71, 72, 76, 74, 72, 74, 71]
 
 
+def test_analyse_lets_repeats_agree(tmp_path, no_models, monkeypatch):
+    monkeypatch.setattr(models, "separate", lambda path: (np.tile(stems()[0], 24), stems()[1], 44100))
+    monkeypatch.setattr(models, "track_pitch", lambda audio, sr: unsure(60))
+    monkeypatch.setattr(models, "find_beats", lambda audio, sr: ([i / 2 for i in range(49)], [2.0 * i for i in range(13)]))
+    verse = [60, 64, 65, 67, 64, 62, 60, 64, 65, 69, 67, 65, 64, 62, 64, 60]
+    row = [(i / 2, i / 2 + .4, float(m)) for i, m in enumerate(verse * 3)]
+    row[18] = (*row[18][:2], 64.4)
+    monkeypatch.setattr(models, "split_notes", lambda *args: [[row], [row]])
+    song = cli.analyse(wav(tmp_path / "tone.wav"))[0]
+    assert [n.midi for n in song.notes] == [n.midi for n in song.simple] == verse * 3
+
+
 def test_analyse_skips_the_melody_of_faint_leakage(tmp_path, no_models, monkeypatch):
     tone = np.tile(.5 * np.sin(2 * np.pi * 440 * np.arange(44100) / 44100), (2, 1))
     monkeypatch.setattr(models, "separate", lambda path: (tone * .003, tone, 44100))
