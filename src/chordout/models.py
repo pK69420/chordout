@@ -1,4 +1,4 @@
-"""The five pretrained models. Each is imported inside its function because they load slowly."""
+"""The six pretrained models. Each is imported inside its function because they load slowly."""
 
 import io
 import logging
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from chordout.song import Chord
+from chordout.song import Chord, Note
 
 GAME = "GAME-1.0.3-medium-onnx"
 GAME_URL = f"https://github.com/openvpi/GAME/releases/download/v1.0.3/{GAME}.zip"
@@ -83,6 +83,30 @@ def separate(path: Path) -> tuple[np.ndarray, np.ndarray, int]:
         random.setstate(state)
     vocals = stems.pop("vocals")
     return vocals.numpy(), sum(stems.values()).numpy(), separator.samplerate
+
+
+def transcribe_piano(audio: np.ndarray, sr: int) -> list[Note]:
+    """What a piano plays in mono audio."""
+    # Advice for transkun's authors, not for the user.
+    warnings.filterwarnings("ignore", category=FutureWarning, module="torch.jit")
+    warnings.filterwarnings("ignore", category=UserWarning, module=r"torch\.utils\.checkpoint")
+    warnings.filterwarnings("ignore", category=UserWarning, message="torch.utils.checkpoint")
+    import librosa
+    import moduleconf
+    import torch
+    import transkun.ModelTransformer
+
+    # Not transkun's own command, which needs pkg_resources.
+    files = Path(transkun.__file__).parent / "pretrained"
+    config = moduleconf.parseFromFile(str(files / "2.0.conf"))["Model"].config
+    model = transkun.ModelTransformer.TransKun(conf=config)
+    model.load_state_dict(torch.load(files / "2.0.pt", map_location="cpu", weights_only=True)["state_dict"], strict=False)
+    model.eval()
+    audio = librosa.resample(audio, orig_sr=sr, target_sr=model.fs)
+    with torch.inference_mode():
+        found = model.transcribe(torch.from_numpy(audio)[:, None])
+    # Pitches below 0 are the pedals.
+    return [Note(float(n.start), float(n.end), int(n.pitch)) for n in found if n.pitch > 0]
 
 
 def track_pitch(audio: np.ndarray, sr: int):

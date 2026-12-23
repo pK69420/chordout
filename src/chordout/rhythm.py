@@ -3,6 +3,7 @@
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from itertools import pairwise
+from math import ceil
 from statistics import median
 
 import numpy as np
@@ -64,6 +65,18 @@ def steady_bars(beats: list[float], downbeats: list[float], start: float) -> tup
     for beat in range(meter):
         costs[beat, (beat + 1) % meter] = 0
     return meter, [time for time, beat in zip(beats, _best_path(gains, costs)) if beat == 0]
+
+
+def finish_bar(beats: list[float], downbeats: list[float], meter: int, end: float
+               ) -> tuple[list[float], list[float]]:
+    """More beats and bars, to the end of the bar in which the last note ends."""
+    gap = median(b - a for a, b in pairwise(beats))
+    first = beats.index(downbeats[-1])
+    # A quarter of a beat more is only the last note ringing on.
+    missing = max(0, ceil((end - beats[-1]) / gap - .25) - 1)
+    missing += -(len(beats) + missing - first) % meter
+    more = [*beats, *(beats[-1] + gap * i for i in range(1, missing + 1))]
+    return more, [*downbeats, *more[first + meter :: meter]]
 
 
 def _in_triplets(starts: np.ndarray, first: int, beats: int) -> list[bool]:

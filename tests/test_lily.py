@@ -5,8 +5,9 @@ import shutil
 
 import pytest
 
-from chordout.lily import (chord_bars, chord_token, engrave, melody_bars, steps, to_lilypond)
+from chordout.lily import (chord_bars, chord_token, engrave, hand_bars, melody_bars, steps, to_lilypond)
 from chordout.names import FLATS, INTERVALS, SHARPS, chord_name
+from chordout.piano import snap_hands
 from chordout.rhythm import snap
 from chordout.song import Chord, Note, Song
 
@@ -198,3 +199,38 @@ def test_lilypond_that_cannot_draw_is_a_failure(tmp_path, monkeypatch, program):
     with pytest.raises(RuntimeError):
         engrave("script", out)
     assert [p.name for p in out.iterdir()] == ["sheet.ly"]
+
+def piece(right, left=(Note(0, 4, 48),), **changes):
+    return song(notes=[], right=list(right), left=list(left), **changes)
+
+def test_notes_of_a_hand_that_start_together_are_a_chord():
+    hand = [Note(0, 1, 60), Note(0, 1, 64), Note(1, 2, 62), Note(3, 5, 59), Note(3, 5, 62)]
+    assert hand_bars(piece(hand), hand) == [["<c' e'>4 d'4 r4 <b d'>4 ~", "<b d'>4 r2."]]
+
+def test_a_held_note_and_a_moving_line_are_two_voices():
+    hand = [Note(0, 2, 48), Note(.5, 1, 55), Note(1, 1.5, 60), Note(1.5, 2, 55), Note(2, 4, 50)]
+    upper, lower = hand_bars(piece([], hand), hand)
+    assert upper == [r"\voiceOne r8 g8 c'8 g8 d2", r"\oneVoice R4*4"]
+    assert lower == [r"\voiceTwo c2 s2", "s1"]
+
+def test_a_held_melody_note_is_the_upper_voice():
+    hand = [Note(0, 4, 76), Note(0, 2, 60), Note(2, 4, 62)]
+    upper, lower = hand_bars(piece(hand), hand)
+    assert upper[0] == r"\voiceOne e''1" and lower[0] == r"\voiceTwo c'2 d'2"
+
+def test_piano_staff():
+    ly = to_lilypond(piece([Note(0, 4, 72)]))
+    assert r"\new PianoStaff" in ly and ly.index(r"\clef treble") < ly.index(r"\clef bass")
+    assert ly.index(r"\new ChordNames") < ly.index(r"\new PianoStaff")
+    assert "PianoStaff" not in to_lilypond(song())
+
+@needs_lilypond
+def test_lilypond_accepts_a_piece(tmp_path):
+    beats = [float(i) for i in range(18)]
+    thirds = [Note(6 + i / 3, 6 + (i + 1) / 3, 72 + i % 4) for i in range(12)]
+    right, left = snap_hands(
+        [Note(.25 * i, .25 * i + .2, 72 + i % 7) for i in range(24)] + thirds + [Note(3, 8, 84), Note(12, 17, 70)],
+        [Note(i, i + 1.5 + i % 3, 40 + 3 * (i % 4)) for i in range(17)], beats, [0])
+    ly = to_lilypond(piece(right, left, beats=beats, downbeats=[2., 6., 10., 14.], meter=4))
+    assert "tuplet" in ly and "voiceTwo" in ly and r"\partial" in ly
+    assert "<svg" in engrave(ly, tmp_path)[0]

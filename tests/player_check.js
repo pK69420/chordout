@@ -71,7 +71,7 @@ function open(data = song, { latency = 0, calm = false, decode = async name => (
       removeAttribute(name) { delete this.attributes[name]; },
       appendChild(child) { this.children.push(child); return child; },
       append(...children) { this.children.push(...children); },
-      closest: () => element(), prepend() {}, remove() {}, focus() {}, setPointerCapture() {},
+      closest() { return (this.around ??= element()); }, prepend() {}, remove() {}, focus() {}, setPointerCapture() {},
       replaceChildren(...children) { this.children = children; },
       querySelector: () => element(), querySelectorAll: () => [],
       getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 10, height: 10 }),
@@ -82,7 +82,7 @@ function open(data = song, { latency = 0, calm = false, decode = async name => (
   const page = element();
   const byId = Object.fromEntries(ids.map(id => [id, element()]));
   byId.data.textContent = JSON.stringify(data);
-  byId.melody.checked = byId.chords.checked = true;
+  for (const part of ["melody", "chords", "right", "left"]) byId[part].checked = true;
   const radios = {
     version: ["simple", "detailed"].map(value => element({ value })),
     sound: ["backing", "original", "piano", "voice", "none"].map(value => element({ value })),
@@ -112,7 +112,7 @@ function open(data = song, { latency = 0, calm = false, decode = async name => (
       const x = Number(byId.strip.style.transform.match(/translate3d\((.*?)px/)[1]);
       return vm.runInContext(`(nowX - ${x}) / scale`, context);
     },
-    notes: () => byId.strip.children.filter(item => item.className === "note"),
+    notes: () => byId.strip.children.filter(item => item.className.startsWith("note")),
     /** Stop the audio clock, as the system does for a call; `told` is whether the page hears of it. */
     halt(told) {
       halted = time - lost;
@@ -399,4 +399,42 @@ test("Space on a control works the control only for someone who came by keyboard
   const before = player.playing;                      // the arrows choose a radio, so Space is free there
   assert.equal(player.key("Space", radio), true);
   assert.equal(player.playing, !before);
+});
+
+const played = (start, end, midi, part) => ({ start, end, midi, name: "C5", part });
+const piece = { ...song, detailed: null, audio: { instrumental: btoa("instrumental") }, simple: { title: "Piece", cells, chords, events: [
+  played(0, 1, 76, "right"), played(0, 4, 72, "right"), played(1, 2, 77, "right"), played(0, 1, 48, "left"),
+] } };
+
+test("a piece offers its hands, and lights every note that sounds", () => {
+  const player = open(piece);
+  const hidden = id => player.byId[id].closest("label").hidden;
+  assert.deepEqual(["right", "left", "melody", "chords"].map(hidden), [false, false, true, true]);
+  assert.equal(player.byId["piano-parts"].hidden, false);
+  assert.equal(player.byId["piano-label"].textContent, "Piano");
+  player.press();
+  const lit = () => player.notes().map(note => note.classList.contains("now"));
+  player.go(.5);
+  assert.deepEqual(lit(), [true, true, false, true]);
+  player.go(1.5);
+  assert.deepEqual(lit(), [false, true, true, false]);
+  assert.equal(player.started.length, 4 * 4);         // four notes of four harmonics, and no chords
+});
+
+test("a hand can be left out, also while it plays", () => {
+  const player = open(piece);
+  player.byId.left.checked = false;
+  player.press();
+  player.go(.5);
+  const volumes = () => new Set(player.started.map(sound => sound.node.to.to.to.gain.value));
+  assert.deepEqual([...volumes()].sort(), [0, 1]);
+  player.byId.left.checked = true;
+  player.byId.left.fire("change");
+  assert.deepEqual([...volumes()], [1]);
+});
+
+test("a song with singing offers melody and chords, not hands", () => {
+  const player = open();
+  const hidden = id => player.byId[id].closest("label").hidden;
+  assert.deepEqual(["right", "left", "melody", "chords"].map(hidden), [true, true, false, false]);
 });

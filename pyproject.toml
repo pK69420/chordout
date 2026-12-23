@@ -15,6 +15,7 @@ dependencies = [
     "swift-f0[audio]>=0.3.0",
     # 2.16 can no longer safely load the old checkpoints in lv-chordia.
     "torch<2.16",
+    "transkun>=2.0.1",
 ]
 
 [project.scripts]

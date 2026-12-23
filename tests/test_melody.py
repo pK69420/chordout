@@ -276,14 +276,20 @@ def test_one_sung_second_in_a_long_song_is_singing():
 
 
 def test_midi_round_trip(tmp_path):
-    write_midi([Note(.5, 1, 60)], 92, tmp_path / "m.mid")
+    write_midi({"": [Note(.5, 1, 60)]}, 92, tmp_path / "m.mid")
     note = pretty_midi.PrettyMIDI(str(tmp_path / "m.mid")).instruments[0].notes[0]
     assert (note.pitch, note.start) == (60, pytest.approx(.5, abs=.01))
 
 
 def test_midi_tempo_defaults_to_120(tmp_path):
-    write_midi([Note(.5, 1, 60)], None, tmp_path / "m.mid")
+    write_midi({"": [Note(.5, 1, 60)]}, None, tmp_path / "m.mid")
     assert pretty_midi.PrettyMIDI(str(tmp_path / "m.mid")).get_tempo_changes()[1][0] == 120
+
+
+def test_midi_has_a_named_track_for_each_hand(tmp_path):
+    write_midi({"Right hand": [Note(0, 1, 72), Note(0, 1, 76)], "Left hand": [Note(0, 2, 48)]}, 92, tmp_path / "m.mid")
+    tracks = pretty_midi.PrettyMIDI(str(tmp_path / "m.mid")).instruments
+    assert [(t.name, [n.pitch for n in t.notes]) for t in tracks] == [("Right hand", [72, 76]), ("Left hand", [48])]
 
 
 def test_onnxruntime_does_not_send_usage_data():

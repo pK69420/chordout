@@ -126,3 +126,12 @@ def test_playback(tmp_path):
     check = subprocess.run(["node", Path(__file__).with_name("player_check.js")],
                            env=os.environ | {"PLAYER": str(page)}, capture_output=True, text=True, timeout=60)
     assert check.returncode == 0, check.stdout + check.stderr
+
+
+def test_a_piece_plays_its_two_hands_instead_of_the_chords():
+    song = small()
+    song.notes, song.right, song.left = [], [Note(0, 1, 72, (.01, .9))], [Note(0, 2, 48)]
+    data = player_data(song)
+    assert data["events"] == [{"start": 0, "end": 1, "midi": 72, "name": "C5", "part": "right"},
+                              {"start": 0, "end": 2, "midi": 48, "name": "C3", "part": "left"}]
+    assert [chord["name"] for chord in data["chords"]] == ["C", "G7"]

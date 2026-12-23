@@ -1,7 +1,8 @@
-"""Chords and sung notes laid out in bars, as text."""
+"""Chords and notes laid out in bars, as text."""
 
 from bisect import bisect_right
 from dataclasses import dataclass
+from itertools import groupby
 from statistics import median, median_low
 
 from chordout.names import chord_name, note_name
@@ -17,7 +18,9 @@ class Cell:
     start: float
     end: float
     chords: str
-    notes: str
+    notes: str  # of the voice
+    right: str = ""
+    left: str = ""
 
 
 def _nearest(beats: list[float], time: float) -> int:
@@ -108,9 +111,12 @@ def cells(song: Song) -> list[Cell]:
 
     if out:
         begins = [cell.start for cell in out]
-        for note in song.notes:
-            cell = out[max(0, bisect_right(begins, note.start) - 1)]
-            cell.notes = f"{cell.notes} {note_name(note.midi, song.flats)}".lstrip()
+        for part in ("notes", "right", "left"):
+            for start, struck in groupby(getattr(song, part), key=lambda note: note.start):
+                names = [note_name(note.midi, song.flats) for note in struck]
+                text = names[0] if len(names) == 1 else f"({' '.join(names)})"
+                cell = out[max(0, bisect_right(begins, start) - 1)]
+                setattr(cell, part, f"{getattr(cell, part)} {text}".lstrip())
     return out
 
 
@@ -126,24 +132,27 @@ def render_sheet(song: Song) -> str:
         header += f"    Tempo: {song.tempo:.0f}"
     bars = cells(song)
     blocks = [header]
+    parts = {"Voice": "notes", "Right": "right", "Left": "left"}
+    parts = {name: part for name, part in parts.items() if getattr(song, part)}
     if has_bars(song):
-        widths = [max(len(text) for c in bars[i::4] for text in (c.chords, c.notes))
-                  for i in range(min(4, len(bars)))]
-        for i in range(0, len(bars), 4):
-            row = bars[i:i + 4]
+        # Two hands need more room than a voice.
+        per_row = 2 if song.is_piece else 4
+        lines_of = {"Chords": "chords"} | parts
+        widths = [max(len(getattr(c, part)) for c in bars[i::per_row] for part in lines_of.values())
+                  for i in range(min(per_row, len(bars)))]
+        for i in range(0, len(bars), per_row):
+            row = bars[i:i + per_row]
             lines = [_clock(row[0].start)]
-            voices = [("Chords", [c.chords for c in row])]
-            if song.notes:
-                voices.append(("Voice ", [c.notes for c in row]))
-            for name, texts in voices:
-                padded = " | ".join(t.ljust(w) for t, w in zip(texts, widths))
-                lines.append(f"{name} | {padded} |")
+            for name, part in lines_of.items():
+                padded = " | ".join(getattr(c, part).ljust(w) for c, w in zip(row, widths))
+                lines.append(f"{name.ljust(6)} | {padded} |")
             blocks.append("\n".join(lines))
     else:
         lines = ["No bars found: chords are listed by time."]
         for cell in bars:
             lines.append(f"{_clock(cell.start)}  {cell.chords}")
-            if cell.notes:
-                lines.append(f"      {cell.notes}")
+            for name, part in parts.items():
+                if text := getattr(cell, part):
+                    lines.append(f"      {name}: {text}" if song.is_piece else f"      {text}")
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks) + "\n"

@@ -10,6 +10,7 @@ import pytest
 import soundfile
 
 from chordout import models
+from chordout.song import Note
 
 
 def archive(extra=()):
@@ -188,3 +189,29 @@ def test_separation_shift_is_the_same_every_time(tmp_path, monkeypatch):
     assert random.random() == expected          # nobody else's random numbers change
     models.separate(tmp_path / "a.wav")
     assert shifts[0] == shifts[1]
+
+
+def test_piano_notes_are_heard_at_the_models_rate_without_the_pedal(monkeypatch):
+    heard = []
+
+    class TransKun:
+        fs = 44100
+
+        def __init__(self, conf):
+            pass
+
+        def load_state_dict(self, state, strict):
+            assert state == "weights"
+
+        def eval(self):
+            return self
+
+        def transcribe(self, audio):
+            heard.append(audio)
+            return [SimpleNamespace(start=np.float64(.5), end=np.float64(1), pitch=60),
+                    SimpleNamespace(start=0, end=2, pitch=-64)]     # the sustain pedal
+
+    monkeypatch.setattr("transkun.ModelTransformer.TransKun", TransKun)
+    monkeypatch.setattr("torch.load", lambda path, **options: {"state_dict": "weights"} if path.is_file() else None)
+    assert models.transcribe_piano(np.zeros(22050, "float32"), 22050) == [Note(.5, 1, 60)]
+    assert heard[0].shape == (44100, 1)

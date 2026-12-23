@@ -17,7 +17,7 @@ Working assumption, offered to the user and not corrected: it is for learning an
 
 ## Non-goals for this version
 
-- Live transcription, sorting notes by instrument, sheet music for anything but the sung melody and chords.
+- Live transcription, sorting notes by instrument, sheet music for anything but the sung melody, chords and piano pieces.
 - Finding verses and choruses automatically. A section is any run of bars the user picks **(call)**.
 - Loading an MP3 from inside the app. The command does the conversion and the app opens the result **(call)**.
 - Lyrics, harmonies or backing vocals as separate lines, training our own models.
@@ -80,6 +80,8 @@ With nothing picked, Play covers the whole song. Picking bars stops the sound. P
 
 **Simple and detailed (user request).** The detailed melody keeps quick slides and ornaments as notes. The simple one starts a new note only where the model is surer of one, so most of them join the note beside them; its sheet rounds to eighth notes. The switch opens on Simple and changes the notes on the strip, the melody sound and the sheet music together, also while playing. A song without singing has no switch.
 
+**Piano pieces (user request).** A recording without singing is an arrangement, so it is written for the right and left hand: a piano staff, `piano.mid` with a track for each hand, and Right and Left lines in `chords.txt`, two bars per row, instead of Voice. The strip shows both hands, the left one outlined as well as in another colour. The sounds are the original song, the piano and no sound, and each hand can be turned off to practise it.
+
 ## Approaches considered
 
 ### Naming the chords
@@ -129,6 +131,11 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
    - Drop fake leaps: notes of 0.2 s or less, 8 or more semitones from the notes around them, where the pitch was unsure. Confident high notes stay.
    - Write MIDI with `pretty_midi`, which `lv-chordia` already installs.
    - Some syllables are still missed and some notes cut in two; the user prefers extra notes to missing ones. A short real leap with an unsure pitch can be dropped, and a confident wrong one can stay.
+   **Piano pieces:** without singing, `transkun` 2.0.1 (MIT licence, weights in the package) finds the notes of the whole recording. Our code does the rest:
+   - Hands: a pitch divides them, and it moves with the music. Its path is chosen for the whole piece at once: away from the notes nearby, no hand reaching wider than 11 semitones, and moving little.
+   - Notes at most 50 ms apart are struck together and snap as one, in both hands. A constant delay against the beats is measured for each song and removed.
+   - A note lasts until the next in its hand if that is within 4 beats. One that sounds more than a beat into the next is held on purpose. More than two lines in a hand are cut to two, keeping the one that began first.
+   - Beats are added after the last one found, to the end of the bar in which the last note ends.
 5. **Key:** correlate how long each note sounds in the recognised chords with major and minor key profiles. Used for the header and to choose sharps or flats (Bb rather than A#).
 6. **Layout (our code):** snap chord changes to the nearest beat. If two land on one beat, keep the one lasting longer. Translate labels such as `A:min9` to `Am9`, and slash degrees such as `C:maj/3` to `C/E`. No chord prints as `N.C.`.
    Notes snap too, when there are bars: starts go to sixteenths, slightly preferring plainer steps, or to triplets in stretches where the notes fit those clearly better. Notes on one step share it as 32nds, so none is merged or dropped. A note reaching less than 3/16 of a beat into another chord is kept out of it; one that reaches further stays whole. Sheet music, MIDI, strip and piano sound use the snapped notes, and `song.json` also has the times as heard.
@@ -146,7 +153,7 @@ Made in the browser with Web Audio **(call)**: a plain, piano-like tone, with no
 - File missing, or not readable as audio: one-line error, nonzero exit, nothing written.
 - Output folder already exists: stop and say so, since the user may have corrected the sheet by hand.
 - A failure part-way: write results only after every step succeeds.
-- No singing found: leave out the Voice line, the MIDI files and the detailed sheet, and say so.
+- No singing found: write a piano piece, and say so. If that has no notes either, leave out the MIDI files and write the chords only.
 - No usable bars found: lay chords out by timestamp instead, and say so. Skip the sheet music; the player's sections are then chords instead of bars.
 - LilyPond not installed: stop before the slow steps and give the install command.
 - LilyPond fails on a song: the one exception to all-or-nothing. Keep every other file and `sheet.ly`, and say the PDF is missing. If only one version's sheet was drawn, the player shows it for both, with a note.

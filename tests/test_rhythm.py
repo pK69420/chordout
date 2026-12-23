@@ -4,7 +4,7 @@ from itertools import accumulate, pairwise
 import pytest
 
 from chordout.lily import melody_bars
-from chordout.rhythm import snap, steady_bars
+from chordout.rhythm import finish_bar, snap, steady_bars
 from chordout.song import Note, Song
 
 BEATS = [float(i) for i in range(16)]
@@ -171,3 +171,12 @@ def test_triplets_are_printed_as_triplets():
     printed = melody_bars(Song("", "C", False, 60.0, BEATS, [0.0, 4.0, 8.0, 12.0], [], held))
     assert printed[1].endswith(r"\tuplet 3/2 { c'8 d'4 ~ }")
     assert printed[2] == "d'4 r2."
+
+
+# The end of a piece
+
+@pytest.mark.parametrize("end, bars", [(5.5, 2), (8.1, 2), (8.4, 3), (14.5, 4)])
+def test_beats_go_on_to_the_end_of_the_last_bar(end, bars):
+    beats, downbeats = finish_bar(BEATS[:7], [0.0, 4.0], 4, end)
+    assert beats == [float(i) for i in range(4 * bars)]
+    assert downbeats == [4.0 * i for i in range(bars)]

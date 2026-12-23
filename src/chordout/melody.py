@@ -173,9 +173,10 @@ def transcribe(
     return melodies if melodies[1] else ([], [])
 
 
-def write_midi(notes: list[Note], tempo: float | None, path: Path) -> None:
+def write_midi(tracks: dict[str, list[Note]], tempo: float | None, path: Path) -> None:
     midi = pretty_midi.PrettyMIDI(initial_tempo=tempo or 120)
-    piano = pretty_midi.Instrument(program=0)
-    piano.notes = [pretty_midi.Note(100, n.midi, n.start, n.end) for n in notes]
-    midi.instruments.append(piano)
+    for name, notes in tracks.items():
+        piano = pretty_midi.Instrument(program=0, name=name)
+        piano.notes = [pretty_midi.Note(100, n.midi, n.start, n.end) for n in notes]
+        midi.instruments.append(piano)
     midi.write(str(path))

@@ -115,3 +115,24 @@ def test_beats_are_not_split_into_an_unrealistic_tempo(gaps):
 def test_half_speed_stretches_are_evened():
     got = even_beats(seconds(*[1.3] * 10, *[.65] * 10))
     assert got == pytest.approx(seconds(*[.65] * 30))
+
+def test_a_piece_has_a_line_for_each_hand():
+    piece = song(notes=[], right=[Note(0, 1, 72), Note(4, 5, 74), Note(4, 5, 78), Note(5, 6, 76), Note(12, 13, 72)],
+                 left=[Note(0, 4, 48), Note(8, 12, 41)])
+    assert render_sheet(piece) == """\
+My Song        Key: C (estimated)    Tempo: 60
+
+0:00
+Chords | Am9 . . .    | Cmaj7 . . . |
+Right  | C5           | (D5 F#5) E5 |
+Left   | C3           |             |
+
+0:08
+Chords | Fmaj7 . G7 . | C . . .     |
+Right  |              | C5          |
+Left   | F2           |             |
+"""
+
+def test_a_piece_without_bars_lists_both_hands_by_time():
+    piece = song(notes=[], downbeats=[], chords=[Chord(0, 4, "C:maj")], right=[Note(0, 1, 72)], left=[Note(0, 4, 48)])
+    assert render_sheet(piece).endswith("0:00  C\n      Right: C5\n      Left: C3\n")

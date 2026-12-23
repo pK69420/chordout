@@ -4,6 +4,8 @@ Turns a song into a bar-by-bar chord sheet with detailed chords such as Cmaj7 an
 It also writes down the sung melody, prints both as sheet music, separates the voice from the instruments, and makes
 a page to play along with: the chords and sung notes scroll past in time with the recording or a simple piano sound.
 
+A recording without singing becomes a piano piece instead, written for the right and left hand.
+
 It runs on Apple Silicon Macs. Your audio stays on the Mac. The first run downloads two models.
 The first song with singing also downloads the note model GAME (180 MB) from github.com into `~/.cache/chordout`.
 After that it works offline. When online, it checks huggingface.co for a newer voice model.
@@ -20,7 +22,7 @@ You need [uv](https://docs.astral.sh/uv/) and [Homebrew](https://brew.sh/).
     uv run chordout "My Song.mp3"
 
 A song of about 3 minutes takes about a minute and a half on an M4 Mac, and up to 6 GB of memory. When the Mac is
-busy it can take 4 minutes. A song without singing is faster.
+busy it can take 4 minutes. A piano piece of 4 minutes takes about a minute.
 
 This creates a folder `My Song/` beside the MP3 and opens its `player.html` in your browser:
 
@@ -70,8 +72,24 @@ use these notes. If no bars are found, notes keep the times as sung.
 - If your Mac is set to reduce motion, the strip steps from bar to bar instead of scrolling.
 - Bars have the same numbers as in the sheet music.
 
-If nobody sings, there is no Voice line, no MIDI file and only one sheet. The staff then has slashes only,
-and the player offers Original song, Piano chords and No sound.
+### Without singing: a piano piece
+
+If nobody sings, the whole recording is written down as a piano piece with a right and a left hand:
+
+- `chords.txt` has a Right and a Left line, two bars per row. Notes in brackets are played together: `(D4 F#4)`.
+- `sheet.pdf` is a piano staff, treble and bass, with the chord names above. There is one version of it.
+- `piano.mid` replaces the melody files. It has two tracks, Right hand and Left hand.
+- `song.json` has the notes under `right` and `left`; `notes` and `simple_notes` are empty.
+- The player shows both hands, the left one with outlined notes, and offers Original song, Piano and No sound.
+  With the piano, **Right hand** and **Left hand** turn each hand on or off, to practise one while the other plays.
+
+The hands are split at a pitch that moves with the music, so that neither hand has to reach too far. A note lasts
+until the next one in its hand if that comes within four beats, as it would be written. A note that clearly sounds on
+under later ones stays held, and a hand has at most two lines at once.
+
+This is made for piano recordings. Other instruments, such as a guitar or a band without a singer, give only
+a rough piano version. If no notes are found, you get the chords only: slashes on the staff, and piano chords in the player.
+
 If no bars are found, there is no sheet music, and you pick chords instead of bars in the player.
 If LilyPond fails, you get a warning naming the missing PDF, and every other file.
 
@@ -87,6 +105,9 @@ If the folder already exists, chordout stops and leaves it alone.
   unless many later bars agree on another. An extra half bar can therefore leave the bars after it
   half a bar off.
 - There are no 6th or m11 chords.
+- In a piano piece, about 1 note in 100 is extra, often an octave above a real one. Where the hands come close or cross,
+  notes can go to the wrong hand: about 1 in 100 on an easy piece, 1 in 15 on average in classical scores.
+  Triplets in one hand against plain notes in the other come out wrong, and the pedal and loudness are not written.
 - The key is one key for the whole song.
 - Silent files are refused.
 - The melody is an estimate too. Slides and ornaments can add short extra notes to the detailed
@@ -110,3 +131,4 @@ If the folder already exists, chordout stops and leaves it alone.
 
 The sung notes come from [GAME](https://github.com/openvpi/GAME) 1.0.3 medium by Team OpenVPI (MIT licence)
 and their pitches from [SwiftF0](https://github.com/lars76/swift-f0) (MIT licence).
+The notes of piano pieces come from [Transkun](https://github.com/Yujia-Yan/Transkun) 2.0.1 by Yujia Yan (MIT licence).

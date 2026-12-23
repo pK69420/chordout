@@ -25,14 +25,15 @@ def _held_chords(song: Song) -> list[Chord]:
 
 def player_data(song: Song) -> dict:
     held = _held_chords(song)
-    events = [
+    # A piece has its harmony in its own notes.
+    events = [] if song.is_piece else [
         {"start": chord.start, "end": chord.end, "midi": midi, "part": "chords"}
         for chord in held for midi in chord_pitches(chord.label)
     ]
     events += [
         {"start": note.start, "end": note.end, "midi": note.midi,
-         "name": note_name(note.midi, song.flats), "part": "melody"}
-        for note in song.notes
+         "name": note_name(note.midi, song.flats), "part": part}
+        for part, notes in (("melody", song.notes), ("right", song.right), ("left", song.left)) for note in notes
     ]
     return {"title": song.title, "key": song.key, "tempo": song.tempo,
             "cells": [asdict(cell) for cell in cells(song)],

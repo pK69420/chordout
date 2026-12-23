@@ -6,19 +6,23 @@ const CELLS = DATA.simple.cells;
 const CHORDS = DATA.simple.chords;
 const SHORTEST = .05;  // seconds; with less than this left, Play starts over
 const AHEAD = 1.5;     // seconds of sound queued, so a slowed-down background tab stays in time
-const PARTS = ["melody", "chords", "vocals", "instrumental"];
+const HANDS = ["right", "left"];
+const PIECE = DATA.simple.events.some(e => HANDS.includes(e.part));   // nobody sings, and a piano plays it
+const PIANO = PIECE ? HANDS : ["melody", "chords"];
+const PARTS = [...PIANO, "vocals", "instrumental"];
 const MIXES = {
-  backing: ["instrumental"], original: ["instrumental", "vocals"], piano: ["melody", "chords"],
+  backing: ["instrumental"], original: ["instrumental", "vocals"], piano: PIANO,
   voice: ["vocals"], none: [],
 };
 // Strength of each harmonic of the piano-like tone, how loud each part is, and how long it fades out.
 const HARMONICS = [1, .4, .18, .07];
-const LEVEL = { melody: .3, chords: .1, vocals: .9, instrumental: .9 };
-const RELEASE = { melody: .06, chords: .06, vocals: .005, instrumental: .005 };
+const LEVEL = { melody: .3, chords: .1, right: .2, left: .16, vocals: .9, instrumental: .9 };
+const RELEASE = { melody: .06, chords: .06, right: .06, left: .06, vocals: .005, instrumental: .005 };
 
-const notesOf = name => DATA[name]?.events.filter(e => e.part === "melody") ?? [];
+const notesOf = name => DATA[name]?.events.filter(e => e.part !== "chords") ?? [];
 const NOTES = { simple: notesOf("simple"), detailed: notesOf("detailed") };
-const SUNG = [...NOTES.simple, ...NOTES.detailed];
+const WRITTEN = [...NOTES.simple, ...NOTES.detailed];
+const SINGS = WRITTEN.length > 0 && !PIECE;
 const EVERYTHING = [...CELLS, ...DATA.simple.events, ...(DATA.detailed?.events ?? [])];
 const END = EVERYTHING.reduce((time, e) => Math.max(time, e.end), DATA.length);
 const PLAYABLE = "instrumental" in DATA.audio || EVERYTHING.length > CELLS.length;
@@ -109,8 +113,8 @@ const gaps = DATA.beats.slice(1).map((beat, i) => beat - DATA.beats[i]).sort((a,
 const BEAT = gaps[gaps.length >> 1] || .5;
 let width, nowX, scale;          // the screen's width, the line's place in it, and pixels per second
 let items = [], filled;          // everything on the strip, and where it was last filled in
-let shown = {};                  // the lit chord, note and bar
-const ahead = {};                // the first chord and note that aren't over
+let near = [];                   // the chords and notes that are on the strip now
+let litBar;
 let origin = 0, markAt = 0;      // the time at the line's usual place, and how far the line is from it
 
 const widthOf = (text, size, weight = 600) => {
@@ -141,7 +145,7 @@ function chordItem(chord) {
   } };
 }
 
-const [LOW, HIGH] = SUNG.reduce(([low, high], { midi }) => [Math.min(low, midi), Math.max(high, midi)], [127, 0]);
+const [LOW, HIGH] = WRITTEN.reduce(([low, high], { midi }) => [Math.min(low, midi), Math.max(high, midi)], [127, 0]);
 // A narrow melody sits in the middle instead of filling the height.
 const REACH = Math.max(12, HIGH - LOW), TOP = (HIGH + LOW + REACH) / 2;
 const pitchAt = midi => (TOP - midi) / REACH;
@@ -159,14 +163,13 @@ function layOut() {
     ...(CELLS.length ? [{ start: end, end, className: "line" }] : []),
     ...DATA.beats.map(beat => ({ start: beat, end: beat, className: "beat" })),
     ...CHORDS.map(chordItem),
-    ...NOTES[version].map(note => ({ ...note, className: "note", gap: 1, dress(element, wide) {
+    ...NOTES[version].map(note => ({ ...note, className: `note ${note.part}`, gap: PIECE ? 2 : 1, dress(element, wide) {
       element.style.setProperty("--pitch", pitchAt(note.midi));
       // The full name, or else without its octave, or else none.
       const names = [note.name, note.name.replace(/\d+$/, "")];
-      element.textContent = names.find(name => widthOf(name, 13.2, 500) + 6 < wide) ?? "";
+      element.textContent = names.find(name => widthOf(name, PIECE ? 11.8 : 13.2, 500) + (PIECE ? 3 : 6) < wide) ?? "";
     } })),
   ];
-  shown = { bar: shown.bar };
   filled = Infinity;
   $("strip").replaceChildren();
   draw(position());
@@ -176,21 +179,16 @@ function fill(time) {
   filled = time * scale;
   const from = time - (nowX + EDGE) / scale, to = time + (width - nowX + EDGE) / scale;
   for (const item of items) {
-    const near = item.end > from && item.start < to;
-    if (near === Boolean(item.element)) continue;
-    if (!near) { item.element.remove(); item.element = null; continue; }
+    const inside = item.end > from && item.start < to;
+    if (inside === Boolean(item.element)) continue;
+    if (!inside) { item.element.remove(); item.element = item.state = null; continue; }
     const element = item.element = add($("strip"), "div", item.className, item.text ?? "");
     const wide = Math.max(3, (item.end - item.start) * scale - item.gap);
     element.style.left = `${item.start * scale}px`;
     if (item.gap !== undefined) element.style.width = `${wide}px`;
     item.dress?.(element, wide);
   }
-}
-
-function light(kind, element, item) {
-  shown[kind]?.element?.classList.remove("now");
-  element?.classList.add("now");
-  shown[kind] = item;
+  near = items.filter(item => item.element && item.dress);
 }
 
 /** Everything that follows the place in the song. While playing, this runs on every frame. */
@@ -212,24 +210,23 @@ function draw(time) {
     }
   }
   origin = left;
-  const refilled = Math.abs(left * scale - filled) > EDGE / 2;
-  if (refilled) fill(left);
+  if (Math.abs(left * scale - filled) > EDGE / 2) fill(left);
   $("strip").style.transform = `translate3d(${nowX - left * scale}px, 0, 0)`;
   if (mark !== markAt) $("mark").style.transform = `translate3d(${markAt = mark}px, 0, 0)`;
-  for (const kind of ["chord", "note"]) {
-    const next = items.find(i => i.className.startsWith(kind) && time + 1e-6 < i.end);
-    const item = next && current(next) ? next : undefined;
-    // `next` also changes when a note is jumped over, from one gap to another.
-    if (item === shown[kind] && next === ahead[kind] && !refilled) continue;
-    ahead[kind] = next;
-    light(kind, item?.element, item);
-    for (const i of items) if (i.className.startsWith(kind)) i.element?.classList.toggle("past", i.end <= time + 1e-6);
+  for (const item of near) {
+    const state = current(item) ? "now" : item.end <= time + 1e-6 ? "past" : "ahead";
+    if (state === item.state) continue;
+    item.state = state;
+    item.element.classList.toggle("now", state === "now");
+    item.element.classList.toggle("past", state === "past");
   }
   const bar = run ? bars[cell] : undefined;
-  if (bar !== shown.bar?.element) {
-    shown.bar?.element.removeAttribute("aria-current");
-    light("bar", bar, bar && { element: bar });
+  if (bar !== litBar) {
+    litBar?.removeAttribute("aria-current");
+    litBar?.classList.remove("now");
     bar?.setAttribute("aria-current", "true");
+    bar?.classList.add("now");
+    litBar = bar;
   }
   if (!run) {
     $("view").setAttribute("aria-valuemax", CELLS.length);
@@ -350,7 +347,7 @@ async function load(part) {
 let asked = "piano";             // the sound that was chosen last, perhaps still loading
 async function choose(sound) {
   asked = sound;
-  $("piano-parts").hidden = sound !== "piano" || !SUNG.length;
+  $("piano-parts").hidden = sound !== "piano" || !WRITTEN.length;
   const missing = MIXES[sound].filter(part => part in DATA.audio);
   loading = missing.length > 0;
   $("notice").textContent = loading ? "Loading the recording…" : "";
@@ -440,7 +437,7 @@ function eventsOf(part) {
   const { from, to } = run;
   if (buffers[part]) return [{ start: from, end: Math.min(to, buffers[part].duration) }];
   return DATA[version].events
-    .filter(e => e.part === part && e.start < to && (part === "melody" ? e.start >= from : e.end > from))
+    .filter(e => e.part === part && e.start < to && (part === "chords" ? e.end > from : e.start >= from))
     .map(e => ({ midi: e.midi, start: Math.max(e.start, from), end: Math.min(e.end, to) }));
 }
 
@@ -604,7 +601,10 @@ $("loop").addEventListener("change", () => {
   else if ($("loop").checked) queue();
   else endLoop();
 });
-for (const part of MIXES.piano) $(part).addEventListener("change", mix);
+for (const part of ["melody", "chords", ...HANDS]) {
+  $(part).closest("label").hidden = !PIANO.includes(part);
+  $(part).addEventListener("change", mix);
+}
 for (const radio of document.getElementsByName("sound")) {
   radio.addEventListener("change", () => choose(radio.value));
 }
@@ -636,17 +636,19 @@ document.addEventListener("keyup", event => { if (event.code === "Space" && spac
 
 for (const radio of document.getElementsByName("sound")) {
   // Nobody sings: the backing track is the song.
-  radio.closest("label").hidden = !SUNG.length && ["original", "voice"].includes(radio.value)
+  radio.closest("label").hidden = !SINGS && ["original", "voice"].includes(radio.value)
     || radio.value === "backing" && !("instrumental" in DATA.audio);
 }
-if (!SUNG.length) {
+if (!SINGS) {
   $("backing-label").textContent = "Original song";
-  $("piano-label").textContent = "Piano chords";
+  $("piano-label").textContent = PIECE ? "Piano" : "Piano chords";
 }
 $("versions").hidden = !DATA.detailed;
-$("piano-parts").hidden = !SUNG.length;
-$("view").classList.toggle("unsung", !SUNG.length);
-for (let midi = 0; SUNG.length && midi < 128; midi += 12) {
+$("piano-parts").hidden = !WRITTEN.length;
+$("piano-parts").setAttribute("aria-label", PIECE ? "Hands to play" : "Parts to play");
+$("view").classList.toggle("unsung", !WRITTEN.length);
+$("view").classList.toggle("piece", PIECE);
+for (let midi = 0; WRITTEN.length && midi < 128; midi += 12) {
   if (midi < TOP - REACH || midi > TOP) continue;
   const line = add($("octaves"), "div", "octave", "");
   line.style.setProperty("--pitch", pitchAt(midi));

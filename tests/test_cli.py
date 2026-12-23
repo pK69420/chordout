@@ -84,6 +84,7 @@ def no_models(monkeypatch):
     monkeypatch.setattr(models, "separate", lambda path: (*stems() * [[[0]], [[1]]], 44100))
     monkeypatch.setattr(models, "track_pitch", lambda audio, sr: pytest.fail("nobody sings"))
     monkeypatch.setattr(models, "split_notes", lambda *args: pytest.fail("nobody sings"))
+    monkeypatch.setattr(models, "transcribe_piano", lambda audio, sr: [])
 
 
 def page_data(mp3):
@@ -195,7 +196,7 @@ def test_no_singing_skips_midi_and_says_so(mp3_without_notes, capsys):
     data = page_data(mp3_without_notes)
     assert data["detailed"] is None
     assert list(data["audio"]) == ["instrumental"]
-    assert "No singing found" in capsys.readouterr().out
+    assert "only chords" in capsys.readouterr().out
 
 
 def test_relative_path(mp3, monkeypatch):
@@ -449,3 +450,42 @@ def test_full_disk_while_drawing_still_stops(mp3, monkeypatch):
     with pytest.raises(OSError):
         main([str(mp3)])
     assert list(mp3.parent.iterdir()) == [mp3]
+
+
+@pytest.fixture
+def pianist(no_models, monkeypatch):     # nobody sings; a tune over a bass, all a little early
+    def transcribe(audio, sr):
+        assert audio.shape == (22050 * 6,) and sr == 22050
+        return [note for i in range(8) for note in (Note(i / 2 - .02, i / 2 + .3, 72 + i % 3), Note(i / 2 - .02, i / 2 + .3, 45))]
+    monkeypatch.setattr(models, "transcribe_piano", transcribe)
+    monkeypatch.setattr(models, "find_beats", lambda audio, sr: ([i / 2 for i in range(7)], [0.0, 2.0]))
+    monkeypatch.setattr(models, "recognise_chords", lambda path: [Chord(0, 6, "A:min")])
+
+
+def test_a_piece_without_singing_is_written_for_two_hands(tmp_path, pianist, capsys):
+    assert main([str(wav(tmp_path / "tone.wav"))]) == 0
+    assert "right and left hand" in capsys.readouterr().out
+    folder = tmp_path / "tone"
+    assert {p.name for p in folder.iterdir()} == {
+        "chords.txt", "song.json", "piano.mid", "sheet.ly", "sheet.pdf", "vocals.wav", "instrumental.wav", "player.html"}
+    data = json.loads((folder / "song.json").read_text(encoding="utf-8"))
+    assert data["beats"] == [i / 2 for i in range(8)]       # to the end of the last bar
+    assert data["right"][1] == {"start": .5, "end": 1, "midi": 73, "heard": [.48, .8]}
+    assert [n["midi"] for n in data["left"]] == [45] * 8
+    midi = pretty_midi.PrettyMIDI(str(folder / "piano.mid"))
+    assert [(track.name, len(track.notes)) for track in midi.instruments] == [("Right hand", 8), ("Left hand", 8)]
+    assert "Left " in (folder / "chords.txt").read_text(encoding="utf-8")
+    assert "PianoStaff" in (folder / "sheet.ly").read_text(encoding="utf-8")
+
+
+def test_a_piece_without_bars_keeps_its_times(tmp_path, pianist, monkeypatch):
+    monkeypatch.setattr(models, "find_beats", lambda audio, sr: ([], []))
+    song = cli.analyse(wav(tmp_path / "tone.wav"))[0]
+    assert (len(song.right), len(song.left)) == (8, 8)
+    assert song.right[1] == Note(.48, .8, 73)
+
+
+def test_a_sung_song_has_no_hands(mp3):
+    main([str(mp3)])
+    data = json.loads((mp3.parent / "เพลง v1.2" / "song.json").read_text(encoding="utf-8"))
+    assert "right" not in data and "left" not in data

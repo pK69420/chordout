@@ -22,8 +22,9 @@ from chordout import models
 from chordout.lily import engrave, to_lilypond
 from chordout.melody import has_singing, phrases, transcribe, write_midi
 from chordout.names import chord_pitches, estimate_key
+from chordout.piano import snap_hands, split_hands
 from chordout.player import player_html
-from chordout.rhythm import snap, steady_bars
+from chordout.rhythm import finish_bar, snap, steady_bars
 from chordout.sheet import even_beats, has_bars, render_sheet, snap_chords
 from chordout.song import Chord, Song
 
@@ -107,9 +108,16 @@ def analyse(path: Path) -> tuple[Song, np.ndarray, np.ndarray, int]:
         notes, simple = transcribe(voice, stem_sr, models.track_pitch(voice, stem_sr), spans,
                                    *models.split_notes(voice, stem_sr, spans))
     song = Song(path.stem, key, flats, tempo, beats, downbeats, chords, notes, simple, meter)
+    if not notes:
+        _say("No singing found. Writing down a piano piece for the right and left hand...")
+        song.right, song.left = split_hands(models.transcribe_piano(audio, sr))
     if has_bars(song):
-        changes = list(snap_chords(chords, beats))
+        if song.is_piece:
+            end = max(note.end for note in song.right + song.left)
+            song.beats, song.downbeats = finish_bar(beats, downbeats, meter, end)
+        changes = list(snap_chords(chords, song.beats))
         song.notes, song.simple = (snap(melody, beats, changes) for melody in (notes, simple))
+        song.right, song.left = snap_hands(song.right, song.left, song.beats, changes)
     return song, vocals, instrumental, stem_sr
 
 
@@ -145,11 +153,15 @@ def save(
         (out / "chords.txt").write_text(render_sheet(simple), encoding="utf-8")
         fields = asdict(song)
         fields["simple_notes"] = fields.pop("simple")
+        if not song.is_piece:
+            del fields["right"], fields["left"]
         data = json.dumps(fields, ensure_ascii=False, indent=1, allow_nan=False)
         (out / "song.json").write_text(data + "\n", encoding="utf-8")
         if song.notes:
-            write_midi(simple.notes, song.tempo, out / "melody.mid")
-            write_midi(song.notes, song.tempo, out / "melody-detailed.mid")
+            write_midi({"": simple.notes}, song.tempo, out / "melody.mid")
+            write_midi({"": song.notes}, song.tempo, out / "melody-detailed.mid")
+        if song.is_piece:
+            write_midi({"Right hand": song.right, "Left hand": song.left}, song.tempo, out / "piano.mid")
         soundfile.write(out / "vocals.wav", vocals.T, sr)
         soundfile.write(out / "instrumental.wav", instrumental.T, sr)
         pages = {}
@@ -195,8 +207,8 @@ def main(argv: list[str] | None = None) -> int:
         if not shutil.which("lilypond"):
             raise InputError("LilyPond is not installed; run: brew install lilypond")
         song, vocals, instrumental, sr = analyse(path)
-        if not song.notes:
-            _say("No singing found, so there is no melody.")
+        if not song.notes and not song.is_piece:
+            _say("No notes found, so there are only chords.")
         if not has_bars(song):
             _say("No bars found, so there is no sheet music.")
         _say("Writing files...")

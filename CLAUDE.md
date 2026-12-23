@@ -1,26 +1,28 @@
 # chordout
 
 Turns an MP3 into a bar-by-bar chord sheet with detailed chords (Cmaj7, Am9), with
-the sung melody as a second line of notes. Also makes LilyPond sheet music, a browser
+the sung melody as a second line of notes. A recording without singing becomes a piano
+piece for the right and left hand. Also makes LilyPond sheet music, a browser
 player that scrolls the chords and notes in time with the recording or a simple piano sound,
 a MIDI melody, and the isolated voice and instrumental as audio.
 
 - Design: `docs/superpowers/specs/2026-12-23-chord-sheet-design.md`
 - Plan: `docs/superpowers/plans/2026-12-23-chord-sheet.md`
 
-**Status:** the first version is built: chord sheet, separated audio, melody, sheet music and player.
+**Status:** the first version is built: chord sheet, separated audio, melody, piano pieces, sheet music and player.
 
 The melody has two versions: detailed (keeps quick slides and ornaments) and simple (easier to follow, the default).
 `split_notes` in `models.py` finds the notes of both; they differ in how sure the model must be of a note edge.
 `transcribe` in `melody.py` cuts them at new attacks and gives them their pitch.
+For a piano piece, `piano.py` divides the notes over the hands and gives them their written lengths.
 
 ## Tech stack
 
 Python 3.12 and `uv`, on Apple Silicon. `lv-chordia` (chords), `beat-this` (beats and
 bars), `demucs` (voice separation), GAME (sung notes, an ONNX model downloaded
-from GitHub and run with `onnxruntime`), `swift-f0` (sung pitch), `librosa` (reading audio, attacks), `pretty_midi`, `pytest`.
+from GitHub and run with `onnxruntime`), `swift-f0` (sung pitch), `transkun` (piano notes), `librosa` (reading audio, attacks), `pretty_midi`, `pytest`.
 LilyPond 2.26 from Homebrew (the PyPI package is old and Intel-only). The player is one
-HTML file with plain JS and Web Audio.
+HTML file with plain JS and Web Audio; `player.py` joins it from `player.html`, `.css` and `.js`.
 
 ## Commands
 

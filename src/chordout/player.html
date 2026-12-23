@@ -31,9 +31,11 @@
     <label><input type="radio" name="sound" value="voice">Voice only</label>
     <label><input type="radio" name="sound" value="none">No sound</label>
   </div>
-  <span id="piano-parts">
+  <span id="piano-parts" role="group">
     <label><input type="checkbox" id="melody" checked>Melody</label>
     <label><input type="checkbox" id="chords" checked>Chords</label>
+    <label><input type="checkbox" id="right" checked><i class="key right"></i>Right hand</label>
+    <label><input type="checkbox" id="left" checked><i class="key left"></i>Left hand</label>
   </span>
   <div class="choice" id="versions" role="radiogroup" aria-label="Version of the melody">
     <label><input type="radio" name="version" value="simple" checked>Simple</label>
