@@ -290,7 +290,13 @@ whole recording.
 
 ## Licence
 
-chordout's own code has the [MIT licence](LICENSE). The models and packages above are not part of this repository and
+Copyright (C) 2026 Nattapat Chantarojsiri
+
+chordout is free software under the [GNU General Public License, version 3](LICENSE). You may use, change and share it.
+If you share it, changed or not, you must do so under the same licence and with its source code. It comes without any
+warranty.
+
+The models and packages above are not part of this repository and
 keep their own terms. The authors of Demucs say the licence of its model is not clear, because some of the music it
 learned from was for research only. Check that before any commercial use.
 

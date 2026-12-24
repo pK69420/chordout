@@ -3,7 +3,7 @@ name = "chordout"
 version = "0.1.0"
 description = "Turns a song into a chord sheet, sheet music and a page to play along with"
 readme = "README.md"
-license = "MIT"
+license = "GPL-3.0-only"
 license-files = ["LICENSE"]
 requires-python = "==3.12.*"
 dependencies = [
