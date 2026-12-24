@@ -6,11 +6,17 @@ a page to play along with: the chords and sung notes scroll past in time with th
 
 A recording without singing becomes a piano piece instead, written for the right and left hand.
 
-It runs on Apple Silicon Macs. Your audio stays on the Mac. See [Downloads](#downloads) for what comes from the internet.
+![The player: chords and notes of Pachelbel's Canon scrolling past the line that marks what is playing](docs/images/player.png)
+
+Your audio stays on your Mac. See [Downloads](#downloads) for what comes from the internet. The chords and notes are
+estimates: a good start for learning a song, not a finished score. See [Known limits](#known-limits).
 
 ## Install
 
-You need [uv](https://docs.astral.sh/uv/) and [Homebrew](https://brew.sh/).
+You need a Mac with Apple Silicon (M1 or later), macOS 14 or later, [uv](https://docs.astral.sh/uv/) and
+[Homebrew](https://brew.sh/). uv gets Python 3.12 itself if it is missing. A song can take 6 to 8 GB of memory.
+
+Download this repository (**Code**, then **Download ZIP**, and unpack it) or clone it with git. Then, in Terminal:
 
     brew install lilypond
     cd path/to/chordout
@@ -18,6 +24,8 @@ You need [uv](https://docs.astral.sh/uv/) and [Homebrew](https://brew.sh/).
 
 `path/to/chordout` is the folder with this README. The commands on this page work only from there, so every new Terminal
 window needs that `cd` first.
+
+The easiest way to start is [the app](#the-app): run `uv run chordout --app` and drop your songs on the page.
 
 ### Downloads
 
@@ -115,6 +123,8 @@ After you move, rename or delete song folders, make the list again. This convert
     cd path/to/chordout
     uv run chordout --app
 
+![The app's page: a box to drop songs on, above the list of finished songs](docs/images/app.png)
+
 This opens a page in your browser. Drop songs anywhere on it, or choose them with the button; several at once is fine.
 They are converted one at a time, and the page shows the step and the time so far. A finished song takes its place at the
 top of the list, where you click it to open its player. **All songs** in the player leads back, and your search is kept.
@@ -205,6 +215,7 @@ If the folder already exists, chordout stops and leaves it alone.
   (for example half or double) when the beat is hard to hear.
 - A gap of more than four beats in the beats found, such as a long pause, is filled with beats as long as those around
   it. A bar in it can be short, so that the bars after it start where they were heard.
+  After a gap of just over four beats, up to four and a half, the bar lines can still be off; the notes stay in place.
 - The time signature is 3/4 or 4/4 for the whole song, so 6/8 comes out as one of them. Beat 1 keeps its place
   unless about 10 more bars agree on another. After a 2/4 bar or a slipped beat, the bars are therefore wrong
   if fewer than that follow, or if fewer than about 20 follow before beat 1 returns to its old place.
@@ -250,8 +261,37 @@ If the folder already exists, chordout stops and leaves it alone.
   Those can be off if the tempo is different there.
 - The file name needs an extension, such as `.mp3`.
 
+## Development
+
+    uv run pytest
+
+The tests never download or run a model. Those for the pages need [Node.js](https://nodejs.org/) and those that draw
+sheet music need LilyPond; without them they are skipped. `uv build` makes the package.
+
+The code is in `src/chordout/`. How it works and why is in the designs of
+[the converter and player](docs/superpowers/specs/2026-12-23-chord-sheet-design.md) and
+[the app](docs/superpowers/specs/2026-12-24-app-design.md). `CLAUDE.md` has the project's rules, for people and for
+Claude Code, which wrote most of the code.
+
+Keep songs you test with in `songs/`, which git ignores. Don't commit a song or its results: a `player.html` holds the
+whole recording.
+
 ## Credits
 
-The sung notes come from [GAME](https://github.com/openvpi/GAME) 1.0.3 medium by Team OpenVPI (MIT licence)
-and their pitches from [SwiftF0](https://github.com/lars76/swift-f0) (MIT licence).
-The notes of piano pieces come from [Transkun](https://github.com/Yujia-Yan/Transkun) 2.0.1 by Yujia Yan (MIT licence).
+| Part | Made with |
+|---|---|
+| Chords | [lv-chordia](https://github.com/music-x-lab/ISMIR2019-Large-Vocabulary-Chord-Recognition) by Music X Lab (MIT licence) |
+| Beats and bars | [Beat This!](https://github.com/CPJKU/beat_this) by CPJKU (MIT licence) |
+| Separating the voice | [Demucs](https://github.com/adefossez/demucs), model `htdemucs` (code: MIT licence; model: see below) |
+| Sung notes | [GAME](https://github.com/openvpi/GAME) 1.0.3 medium by Team OpenVPI (MIT licence) |
+| Sung pitches | [SwiftF0](https://github.com/lars76/swift-f0) (MIT licence) |
+| Notes of piano pieces | [Transkun](https://github.com/Yujia-Yan/Transkun) 2.0.1 by Yujia Yan (MIT licence) |
+| Sheet music | [LilyPond](https://lilypond.org/), installed separately |
+
+## Licence
+
+chordout's own code has the [MIT licence](LICENSE). The models and packages above are not part of this repository and
+keep their own terms. The authors of Demucs say the licence of its model is not clear, because some of the music it
+learned from was for research only. Check that before any commercial use.
+
+The songs you convert, and the sheets and recordings made from them, stay under the copyright of those songs.

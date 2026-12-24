@@ -1,8 +1,23 @@
-.venv/
-songs/
+# Songs, and what chordout makes from them. A player.html holds the whole recording.
+/songs/
+/library.html
+/*/player.html
 *.mp3
 *.wav
-.DS_Store
+*.flac
+*.ogg
+*.m4a
+*.mid
+
+# Python
+.venv/
 __pycache__/
 .pytest_cache/
+.ruff_cache/
 dist/
+
+# macOS and working files of tools
+.DS_Store
+.claude/
+.playwright-mcp/
+.superpowers/
